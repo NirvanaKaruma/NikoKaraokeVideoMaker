@@ -18,7 +18,8 @@ const BUILTIN_FONTS: { labelKey: string; value: string }[] = [
   { labelKey: 'textPanel.fontYouYuan', value: '"YouYuan", "Microsoft YaHei", sans-serif' }
 ]
 
-const systemFontValue = (family: string): string => '"' + family.replace(/"/g, '') + '", sans-serif'
+// 1.2.0：不再前置通用族 sans-serif——它会在 CJK 字体之前命中默认字体，导致 strokeText 回退描边碎裂
+const systemFontValue = (family: string): string => '"' + family.replace(/"/g, '') + '"'
 
 interface StyleControlsProps {
   title: string

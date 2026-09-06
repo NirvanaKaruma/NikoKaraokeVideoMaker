@@ -147,15 +147,17 @@ export interface SceneLayersProps {
 
 const SELECT_BORDER = '#ff5f9e'
 
-/** 描边字体栈修正（1.2.0）：选中不含中文字形的字体（如 Britannic/Wingdings）时，
+/** 描边字体栈修正（1.2.0）：选中不含中文字形的字体（如 Britannic/Wingdings/Corbel）时，
  * canvas strokeText 会把回退字形描成错误的形状（与 fillText 不一致 → 描边碎裂）；
  * 显式追加 CJK 回退栈后 fill/stroke 解析到同一字体。必须在渲染层统一追加
- * （面板存原始字体名，老项目文件无需迁移）。 */
+ * （面板存原始字体名，老项目文件无需迁移）。
+ * ⚠ 系统字体值形如 '"Corbel", sans-serif'——必须先把末尾通用族（sans-serif/serif）挪走：
+ * 通用族会先命中系统默认字体（无中文字形），strokeText 的回退解析会重新碎裂。 */
 function textFontStack(family: string): string {
   if (!family) return family
-  return /(Microsoft YaHei|SimSun|SimHei|KaiTi|PingFang|Noto Sans CJK)/i.test(family)
-    ? family
-    : family + ', ' + CJK_FONT_STACK
+  const base = family.replace(/,?\s*(sans-serif|serif|monospace)\s*$/i, '').trim()
+  if (/(Microsoft YaHei|SimSun|SimHei|KaiTi|PingFang|Noto Sans CJK)/i.test(base)) return base
+  return base ? base + ', ' + CJK_FONT_STACK : CJK_FONT_STACK
 }
 
 /** 五角星顶点（中心锚定 0,0；外径 R、内径 r） */
