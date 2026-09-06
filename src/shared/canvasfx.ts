@@ -120,13 +120,15 @@ export function drawCanvasFx(
   const prevComposite = ctx.globalCompositeOperation
 
   // 0) 灰调（1.2.0）：saturation 合成 —— 把彩色压向灰度；strength 0→1 = 0→100% 灰度化
+  // ⚠ 源色必须用中性灰（hsl(0,0%,50%) 饱和度=0），saturation 模式取「源饱和度」作用于目标——
+  // 若用彩色源（如红色）会把整屏染成该色调（曾实现为 hsl(0,100%,50%) 导致"全红"bug，已修）。
   if (o.grayscale > 0) {
     const s = Math.min(1, Math.max(0, o.grayscale))
-    // saturation=0 完全去饱和度；s 在 0~1 之间用 alpha 混合（1 时 sat=0，0 时无效果）
+    // 强度 s：alpha 混合（0=无效果，1=完全去饱和）
     ctx.save()
     ctx.globalAlpha = s
     ctx.globalCompositeOperation = 'saturation'
-    ctx.fillStyle = 'hsl(0, 100%, 50%)'
+    ctx.fillStyle = 'hsl(0, 0%, 50%)'
     ctx.fillRect(0, 0, w, h)
     ctx.restore()
   }
