@@ -959,6 +959,8 @@ body {
   flex: 1;
   position: relative;
   min-width: 0;
+  /* 1.2.0 预览质量修正：舞台按原生 1920×1080 光栅化后由 CSS 缩放显示（防描边低分辨率化） */
+  overflow: hidden;
 }
 
 /* 全局后期叠加（0.5.0）：覆盖在 Konva 舞台之上，不拦截交互 */

@@ -246,53 +246,62 @@ export function CanvasStage(props: CanvasStageProps): React.JSX.Element {
         offY={offY}
         beatsAt={beatsAt}
       />
-      <Stage
-        ref={stageRef}
-        width={box.w}
-        height={box.h}
-        scaleX={scale}
-        scaleY={scale}
-        x={offX}
-        y={offY}
-        onMouseDown={(e) => {
-          if (e.target === e.target.getStage()) onSelect(null)
-        }}
-        onTouchStart={(e) => {
-          if (e.target === e.target.getStage()) onSelect(null)
+      {/* 1.2.0 预览质量修正：舞台按逻辑 1920×1080 原生分辨率光栅化，用 CSS 缩放显示——
+          此前在窗口小缓冲里直接 stage.scale 渲染，文字描边（thin feature）被低分辨率化，
+          出现锯齿/笔画粘连（用户反馈“描边断裂”）；导出本就原生 1080p，预览/导出观感一致 */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          transform: `translate(${offX}px, ${offY}px) scale(${scale})`,
+          transformOrigin: 'top left'
         }}
       >
-        <Layer listening={false}>
-          <Rect
-            x={0}
-            y={0}
-            width={LOGICAL_WIDTH}
-            height={LOGICAL_HEIGHT}
-            fill="#0d0d12"
-            listening={false}
+        <Stage
+          ref={stageRef}
+          width={LOGICAL_WIDTH}
+          height={LOGICAL_HEIGHT}
+          onMouseDown={(e) => {
+            if (e.target === e.target.getStage()) onSelect(null)
+          }}
+          onTouchStart={(e) => {
+            if (e.target === e.target.getStage()) onSelect(null)
+          }}
+        >
+          <Layer listening={false}>
+            <Rect
+              x={0}
+              y={0}
+              width={LOGICAL_WIDTH}
+              height={LOGICAL_HEIGHT}
+              fill="#0d0d12"
+              listening={false}
+            />
+          </Layer>
+          <SceneLayers
+            layout={layout}
+            coverElement={coverElement}
+            bgElement={bgElement}
+            selectedId={selectedId}
+            onSelect={onSelect}
+            onMainRectChange={onMainRectChange}
+            onTextRectChange={onTextRectChange}
+            onExtraTextRectChange={onExtraTextRectChange}
+            onVisualizerRectChange={onVisualizerRectChange}
+            bars={bars}
+            barsHandleRef={barsHandleRef}
+            frameTRef={frameTRef}
+            analyzer={analyzer}
+            layerFxRef={layerFxRef}
+            audioLeadSec={layout.audio.leadMs / 1000}
+            mediaDurationSec={mediaDurationSec}
+            overlayElements={overlayElements}
+            onOverlayRectChange={onOverlayRectChange}
+            beatsAt={props.beatsAt}
           />
-        </Layer>
-        <SceneLayers
-          layout={layout}
-          coverElement={coverElement}
-          bgElement={bgElement}
-          selectedId={selectedId}
-          onSelect={onSelect}
-          onMainRectChange={onMainRectChange}
-          onTextRectChange={onTextRectChange}
-          onExtraTextRectChange={onExtraTextRectChange}
-          onVisualizerRectChange={onVisualizerRectChange}
-          bars={bars}
-          barsHandleRef={barsHandleRef}
-          frameTRef={frameTRef}
-          analyzer={analyzer}
-          layerFxRef={layerFxRef}
-          audioLeadSec={layout.audio.leadMs / 1000}
-          mediaDurationSec={mediaDurationSec}
-          overlayElements={overlayElements}
-          onOverlayRectChange={onOverlayRectChange}
-          beatsAt={props.beatsAt}
-        />
-      </Stage>
+        </Stage>
+      </div>
     </div>
   )
 }
