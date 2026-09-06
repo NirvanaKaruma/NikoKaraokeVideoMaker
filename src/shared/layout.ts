@@ -318,7 +318,7 @@ export interface AudioEngineConfig {
 
 /** 音乐响应（0.6.0，默认全关；节拍源 = visualizer.bpm / visualizer.beatIntervalSec 手动输入） */
 export interface BeatFxConfig {
-  /** 全局踩点脉冲 0–1（0=关）：beat 起点背景亮度短闪 + 主图 Kick 缩放 */
+  /** 全局踩点脉冲 0–1（0=关）：beat 起点主图/附加层弹跳（Kick 缩放）；全屏闪光由特效列表的踩点闪光/乐拍闪光负责 */
   pulse: number
   /** 粒子爆发强度 0–1（0=关）：beat 起点喷发 */
   burst: number
@@ -566,6 +566,8 @@ export function hasDynamicFx(layout: ProjectLayout): boolean {
   }
   const io = layout.introOutro
   if (io.introFade > 0 || io.introTitleCard > 0 || io.outroFade > 0) return true
+  // 1.2.0 踩点脉冲 = 主图/附加层节拍弹跳 → 动态路径（否则静态缓存快照不弹跳，预览/导出不同源）
+  if (layout.beat.pulse > 0) return true
   // 1.2.0 effects 列表化：任一特效强度 >0 → 动态路径
   return Object.values(layout.canvasFx.effects ?? {}).some((e) => e.strength > 0)
 }

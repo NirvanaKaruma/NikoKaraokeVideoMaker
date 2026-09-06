@@ -184,8 +184,7 @@ function BackgroundLayer({
   bgElement,
   analyzer,
   canvas,
-  layerFxSlotRef,
-  beatsAt
+  layerFxSlotRef
 }: {
   layout: ProjectLayout
   coverElement: CanvasImageElement | null
@@ -195,8 +194,6 @@ function BackgroundLayer({
   canvas: CanvasSize
   /** 每帧动效更新槽（SceneLayers 分发 frame(t, audioT)）；命名以 Ref 结尾（react-hooks 规范） */
   layerFxSlotRef?: { current: ((t: number, audioT: number) => void) | null }
-  /** 变 BPM 蓄积拍数（可选） */
-  beatsAt?: ((t: number) => number) | null
 }): React.JSX.Element {
   const background = layout.background
   const bgRef = useRef<Konva.Group>(null)
@@ -282,7 +279,7 @@ function BackgroundLayer({
           layout.visualizer.sensitivity
         )
       const tVis = t + offsetVis // Ken Burns 等连续运镜：wall 轴（前导期间不冻结）
-      const aVis = audioT + offsetVis // bass 呼吸/踩点脉冲：音频驱动 → 音频轴 + 偏移
+      const aVis = audioT + offsetVis // bass 呼吸：音频驱动 → 音频轴 + 偏移
       // Ken Burns：仅在启用时施加变换；关闭时复位（防切开关后残留）
       if (background.fx.kenBurns > 0 && g) {
         const [s, dx, dy] = kenBurns(
@@ -299,25 +296,15 @@ function BackgroundLayer({
         g.x(0)
         g.y(0)
       }
-      // bass 呼吸：0–0.4s 窗口平滑（灯光随低音起伏）+ 手动节拍脉冲（beat 起点短闪）。
+      // bass 呼吸：0–0.4s 窗口平滑（灯光随低音起伏）。
       // 呼吸未启用时跳过窗口采样（省 5×FFT/帧——曾导致播放中持续卡顿/GC 尖刺）
       const wantBreath = background.fx.bassBrightness > 0 || background.fx.bassHue > 0
       const bassV = wantBreath && analyzer ? bandEnergySmoothed(sample, aVis, 'bass', 0.4) : 0
-      const period = beatPeriod(layout.visualizer.bpm, layout.visualizer.beatIntervalSec)
-      // 1.2.0 节拍起点偏移：拍包络用 tb（跳过前奏空白）；bg 脉冲/主图 kick 同拍
-      const tb = Math.max(0, aVis - (layout.visualizer.beatLeadSec ?? 0))
-      const env =
-        period != null
-          ? beatsAt
-            ? beatEnvelopeCurve(tb, period, 0.18, (u: number) => beatsAt(Math.max(0, u)))
-            : beatEnvelope(tb, period)
-          : 0
+      // 1.2.0：全屏节拍闪光已从「踩点脉冲」移除——统一归特效列表的踩点闪光/乐拍闪光
+      // （自带强度控制与关键帧）；本层白闪叠色只保留 bass 呼吸职责
       const bright = breatheBrightRef.current
       if (bright) {
-        const bv = Math.min(
-          1,
-          bassV * background.fx.bassBrightness * 1.4 + env * layout.beat.pulse * 0.55
-        )
+        const bv = Math.min(1, bassV * background.fx.bassBrightness * 1.4)
         bright.opacity(bv)
         // opacity≈0 时隐藏跳过全屏 fill（软件光栅化下每帧 ≤4 次全屏 fill 是背景层主成本）
         bright.visible(bv > 0.001)
@@ -339,7 +326,6 @@ function BackgroundLayer({
     analyzer,
     canvas.width,
     canvas.height,
-    beatsAt,
     background.fx.kenBurns,
     background.fx.kenBurnsDuration,
     background.fx.bassBrightness,
@@ -945,7 +931,7 @@ function SharedImageFxLayer({
   ])
 
   return (
-    <Group ref={fxGroupRef} x={px.w / 2} y={px.h / 2} opacity={opacity}>
+    <Group ref={fxGroupRef} name="img-kick" x={px.w / 2} y={px.h / 2} opacity={opacity}>
       <Group clipFunc={fx.mask === 'none' ? undefined : clipFn}>{imageNode}</Group>
       {borderNode}
     </Group>
@@ -1811,7 +1797,6 @@ export function SceneLayers(props: SceneLayersProps): React.JSX.Element {
                   analyzer={analyzer}
                   canvas={canvas}
                   layerFxSlotRef={bgFxSlot}
-                  beatsAt={beatsAtFn}
                 />
               </Layer>
             )

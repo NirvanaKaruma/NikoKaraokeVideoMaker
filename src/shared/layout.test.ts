@@ -364,4 +364,13 @@ describe('migrateCanvasFx（1.2.0 特效列表化迁移）', () => {
     }
     expect(hasDynamicFx(on)).toBe(true)
   })
+
+  it('hasDynamicFx：踩点脉冲>0 → 动态路径（节拍弹跳需逐帧渲染，预览/导出同源）', () => {
+    expect(
+      hasDynamicFx({
+        ...structuredClone(DEFAULT_LAYOUT),
+        beat: { ...DEFAULT_LAYOUT.beat, pulse: 1 }
+      })
+    ).toBe(true)
+  })
 })

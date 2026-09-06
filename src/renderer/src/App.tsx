@@ -885,56 +885,59 @@ async function runAudioSmoke(
   }
 
   // ── 0.6.0 音乐响应（手动节拍源：暂停态 seek 对齐 beat 网格，确定性）──
-  // 手动节拍脉冲（Konva 层可捕获）：beat 起点（t≈0）背景亮度高于 beat 末段（t≈0.46）
+  // 1.2.0：踩点脉冲不再闪背景（全屏闪光统一归特效列表的踩点闪光/乐拍闪光），
+  // 只保留主图/附加层节拍弹跳（Kick 缩放）——两件事分别断言，防回归
   project.updateVisualizer({ bpm: 120 }) // 周期 0.5s
   project.updateBeatFx({ pulse: 1, burst: 0, particleDensity: 0 })
+  project.updateBackgroundFx({ bassBrightness: 0, bassHue: 0 }) // 隔离：呼吸叠色会干扰背景采样
   await sleep(200)
-  pbRef.current.seek(0.02)
-  await sleep(250)
-  // 纯背景区（右侧下方：避开主图/文本/合成封面的白色圆盘——白色底上白闪无对比；
-  // 该区为模糊粉紫渐变，白色脉冲叠色对比明显）
-  // 等待脉冲叠色真的到达 beat 起点值（≥0.3）再采样（防绘制调度抖动）
-  const opWait = Date.now()
+  // 节拍弹跳：等主图 kick 缩放进入 beat 起点峰值再读（防绘制调度抖动，同旧脉冲探针写法）
+  const kA = (): number =>
+    stage.find('.img-kick').length ? (stage.find('.img-kick')[0] as Konva.Node).scaleX() : -1
+  const kickWait = Date.now()
   await sleep(200)
-  while (
-    Date.now() - opWait < 2000 &&
-    stage.find('.bg-pulse').length &&
-    stage.find('.bg-pulse')[0].opacity() < 0.3
-  ) {
+  while (Date.now() - kickWait < 2000 && kA() < 1.005) {
     await sleep(80)
     pbRef.current.seek(0.02)
   }
-  const beatA = captureRegion(stage, 0.8 * 1920, 0.6 * 1080, 0.96 * 1920, 0.94 * 1080)
-  const opA = stage.find('.bg-pulse').length ? stage.find('.bg-pulse')[0].opacity() : -1
-  pbRef.current.seek(0.46)
+  const kickA = kA()
+  const opA = stage.find('.bg-pulse').length
+    ? (stage.find('.bg-pulse')[0] as Konva.Node).opacity()
+    : -1
+  pbRef.current.seek(0.25)
   await sleep(250)
-  const beatB = captureRegion(stage, 0.8 * 1920, 0.6 * 1080, 0.96 * 1920, 0.94 * 1080)
-  const opB = stage.find('.bg-pulse').length ? stage.find('.bg-pulse')[0].opacity() : -1
-  if (meanSum(beatA) - meanSum(beatB) > 15) {
+  const kickB = kA()
+  const opB = stage.find('.bg-pulse').length
+    ? (stage.find('.bg-pulse')[0] as Konva.Node).opacity()
+    : -1
+  const noFlash = opA >= 0 && opB >= 0 && opA < 0.05 && opB < 0.05
+  const kickOn = kickA > 1.005 && kickA > kickB + 0.01
+  if (noFlash && kickOn) {
     pass(
       '手动节拍脉冲',
-      'beat 起点背景亮度 ' +
-        meanSum(beatA).toFixed(0) +
-        ' > 末段 ' +
-        meanSum(beatB).toFixed(0) +
-        '（A op=' +
+      '不再闪背景（bg-pulse op ' +
         opA.toFixed(2) +
-        ' B op=' +
+        '/' +
         opB.toFixed(2) +
-        '）'
+        '）' +
+        '；主图节拍弹跳 ' +
+        kickA.toFixed(3) +
+        ' → ' +
+        kickB.toFixed(3)
+    )
+  } else if (!noFlash) {
+    fail(
+      '手动节拍脉冲',
+      '背景仍闪全屏（op ' + opA.toFixed(2) + '/' + opB.toFixed(2) + '，均需 <0.05）'
     )
   } else {
     fail(
       '手动节拍脉冲',
-      '亮度 ' +
-        meanSum(beatA).toFixed(0) +
-        ' vs ' +
-        meanSum(beatB).toFixed(0) +
-        '（A op=' +
-        opA.toFixed(2) +
-        ' B op=' +
-        opB.toFixed(2) +
-        '）'
+      '弹跳缺失：kick ' +
+        kickA.toFixed(3) +
+        ' → ' +
+        kickB.toFixed(3) +
+        '（需峰值 >1.005 且明显回落）'
     )
   }
 
