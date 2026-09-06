@@ -30,7 +30,7 @@ import {
   type OverlayLayerConfig,
   type PixelRect
 } from '@shared/layout'
-import { defaultLayerOrder } from '@shared/layout'
+import { CJK_FONT_STACK, defaultLayerOrder } from '@shared/layout'
 import { colorAt } from '@shared/color'
 import {
   bandEnergySmoothed,
@@ -146,6 +146,17 @@ export interface SceneLayersProps {
 }
 
 const SELECT_BORDER = '#ff5f9e'
+
+/** 描边字体栈修正（1.2.0）：选中不含中文字形的字体（如 Britannic/Wingdings）时，
+ * canvas strokeText 会把回退字形描成错误的形状（与 fillText 不一致 → 描边碎裂）；
+ * 显式追加 CJK 回退栈后 fill/stroke 解析到同一字体。必须在渲染层统一追加
+ * （面板存原始字体名，老项目文件无需迁移）。 */
+function textFontStack(family: string): string {
+  if (!family) return family
+  return /(Microsoft YaHei|SimSun|SimHei|KaiTi|PingFang|Noto Sans CJK)/i.test(family)
+    ? family
+    : family + ', ' + CJK_FONT_STACK
+}
 
 /** 五角星顶点（中心锚定 0,0；外径 R、内径 r） */
 function starPoints(R: number, r: number, n = 5): number[] {
@@ -451,7 +462,7 @@ function IntroOutroLayer({
           width={tcW}
           align="center"
           wrap="word"
-          fontFamily={titleStyle.fontFamily}
+          fontFamily={textFontStack(titleStyle.fontFamily)}
           fontSize={relToPixel(titleStyle.fontSize * 1.7, canvas)}
           fontStyle={titleStyle.bold ? 'bold' : 'normal'}
           fill={titleStyle.color}
@@ -470,7 +481,7 @@ function IntroOutroLayer({
           width={tcW}
           align="center"
           wrap="word"
-          fontFamily={artistStyle.fontFamily}
+          fontFamily={textFontStack(artistStyle.fontFamily)}
           fontSize={relToPixel(artistStyle.fontSize * 1.6, canvas)}
           fill={artistStyle.color}
           stroke={artistStyle.strokeColor}
@@ -698,7 +709,7 @@ function TextNode({
           width={px.w}
           text={cfg.text}
           wrap="word"
-          fontFamily={style.fontFamily}
+          fontFamily={textFontStack(style.fontFamily)}
           fontSize={relToPixel(style.fontSize, canvas)}
           fontStyle={style.bold ? 'bold' : 'normal'}
           fill={style.color}
