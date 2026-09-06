@@ -190,6 +190,8 @@ export interface VisualizerConfig {
   offsetMs: number
   /** flow（流动光带）波动强度 0–1：0=纯频谱轮廓，1=±75% 强波动（默认 0.7） */
   flowWave: number
+  /** 节拍起点偏移秒（1.2.0，0~20；0=从文件开头算拍。解决歌曲前奏空白使踩点/闪光错位） */
+  beatLeadSec: number
 }
 
 export interface TextLayerConfig {
@@ -200,19 +202,104 @@ export interface TextLayerConfig {
   entry: TextEntryConfig
 }
 
-/** 全局后期（CanvasFX 管线，0.5.0，默认全关） */
-export interface CanvasFxConfig {
-  /** 暗角 0–1（0=关） */
-  vignette: number
-  /** 胶片颗粒 0–1（0=关；时间种子确定性） */
-  grain: number
-  /** 扫描线 0–1（0=关；透明度） */
-  scanline: number
-  /** 踩点闪光 0–1（0=关；bass 能量阶跃触发白闪） */
-  beatFlash: number
-  /** 光斑/漏光 0–1（0=关；内置素材 + globalCompositeOperation 叠加） */
-  lightLeak: number
+/** 全局后期特效类型（1.2.0 列表化）——渲染顺序固定：灰调 → 暗角 → 颗粒 → 扫描线 → 踩点闪光 → 光漏 → 乐拍闪光 */
+export type CanvasFxType =
+  'vignette' | 'grain' | 'scanline' | 'beatFlash' | 'lightLeak' | 'grayscale' | 'beatScreenFlash'
+
+/** 特效条目：type + 强度 0–1 */
+export interface CanvasFxItem {
+  type: CanvasFxType
+  /** 0–1：0=无效果，1=最强 */
+  strength: number
 }
+
+/**
+ * 全局后期（CanvasFX 管线，0.5.0 → 1.2.0 列表化）：
+ * effects 以 **id 键控对象**（非数组）——关键帧路径 'canvasFx.effects.<id>.strength' 稳定，
+ * 增删一个特效不影响其他特效已有关键帧（集合类动态关键帧通用模板，见 keyframeCatalog）。
+ * 渲染顺序 = Object.values 插入序；预置五项固定 id（vignette/grain/scanline/beatFlash/lightLeak）。
+ */
+export interface CanvasFxConfig {
+  effects: Record<string, CanvasFxItem>
+}
+
+/** 预置特效固定 id（旧工程迁移 / 默认布局共用；关键帧路径稳定锚） */
+export const PRESET_FX_IDS: Record<CanvasFxType, string> = {
+  vignette: 'vignette',
+  grain: 'grain',
+  scanline: 'scanline',
+  beatFlash: 'beatFlash',
+  lightLeak: 'lightLeak',
+  grayscale: 'grayscale',
+  beatScreenFlash: 'beatScreenFlash'
+}
+
+/** 默认特效集（1.2.0 用户确认：预置 5 项现有特效为 0——界面上可见但全关） */
+export function defaultCanvasFxConfig(): CanvasFxConfig {
+  const effects: Record<string, CanvasFxItem> = {}
+  for (const type of [
+    'vignette',
+    'grain',
+    'scanline',
+    'beatFlash',
+    'lightLeak'
+  ] as CanvasFxType[]) {
+    effects[PRESET_FX_IDS[type]] = { type, strength: 0 }
+  }
+  return { effects }
+}
+
+/**
+ * 迁移 + 归一化（1.2.0 存档从 5 数字字段 → effects 列表）：
+ * - 旧档（vignette/grain/scanline/beatFlash/lightLeak 数字）→ 固定 id 条目（值钳 0~1；0 也保留）
+ * - 新档（effects 已存在）→ 逐条归一化（未知 type 丢弃；强度 clamp；键重新整理）
+ * - 空/损坏 → 默认 5 项 0；幂等（effects 存在即不走旧字段分支）
+ */
+export function migrateCanvasFx(raw: unknown): CanvasFxConfig {
+  const def = defaultCanvasFxConfig()
+  if (!raw || typeof raw !== 'object') return def
+  const r = raw as Record<string, unknown>
+  // 新档：effects 对象
+  if (r.effects && typeof r.effects === 'object') {
+    const effects: Record<string, CanvasFxItem> = {}
+    for (const [id, item] of Object.entries(r.effects as Record<string, unknown>)) {
+      const it = item as Partial<CanvasFxItem> | null
+      if (!it || typeof it !== 'object') continue
+      const type = it.type as CanvasFxType | undefined
+      if (type == null || !CANVAS_FX_TYPES.includes(type)) continue
+      effects[id] = { type, strength: clampFxStrength(it.strength) }
+    }
+    return { effects }
+  }
+  // 旧档：仅迁移 5 个既有字段（新特效灰调/乐拍闪光不出现在旧档——用户自行添加）
+  const effects: Record<string, CanvasFxItem> = {}
+  for (const type of LEGACY_FX_TYPES) {
+    const id = PRESET_FX_IDS[type]
+    const v = r[type]
+    const strength = typeof v === 'number' && Number.isFinite(v) ? clampFxStrength(v) : 0
+    effects[id] = { type, strength }
+  }
+  return { effects }
+}
+
+/** 迁移用旧字段类型（1.2.0 之前的 5 项） */
+const LEGACY_FX_TYPES: CanvasFxType[] = ['vignette', 'grain', 'scanline', 'beatFlash', 'lightLeak']
+
+function clampFxStrength(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 0
+  return Math.min(1, Math.max(0, v))
+}
+
+/** 全部特效类型（校验用） */
+export const CANVAS_FX_TYPES: CanvasFxType[] = [
+  'vignette',
+  'grain',
+  'scanline',
+  'beatFlash',
+  'lightLeak',
+  'grayscale',
+  'beatScreenFlash'
+]
 
 /** 粒子预设（0.6.0） */
 export type ParticlePreset = 'snow' | 'sakura' | 'star' | 'bubble'
@@ -420,9 +507,11 @@ export const DEFAULT_LAYOUT: ProjectLayout = {
     bpm: null,
     beatIntervalSec: null,
     offsetMs: 0,
-    flowWave: 0.7
+    flowWave: 0.7,
+    /** 节拍起点偏移秒（1.2.0：0=从文件开头算拍；>0=跳过前奏空白对齐音乐起点） */
+    beatLeadSec: 0
   },
-  canvasFx: { vignette: 0, grain: 0, scanline: 0, beatFlash: 0, lightLeak: 0 },
+  canvasFx: defaultCanvasFxConfig(),
   introOutro: { introFade: 0, introTitleCard: 0, outroFade: 0 },
   beat: { pulse: 0, burst: 0, particlePreset: 'snow', particleDensity: 0 },
   audio: { leadMs: 0, fadeInSec: 0, fadeOutSec: 0 },
@@ -477,13 +566,8 @@ export function hasDynamicFx(layout: ProjectLayout): boolean {
   }
   const io = layout.introOutro
   if (io.introFade > 0 || io.introTitleCard > 0 || io.outroFade > 0) return true
-  return (
-    layout.canvasFx.vignette > 0 ||
-    layout.canvasFx.grain > 0 ||
-    layout.canvasFx.scanline > 0 ||
-    layout.canvasFx.beatFlash > 0 ||
-    layout.canvasFx.lightLeak > 0
-  )
+  // 1.2.0 effects 列表化：任一特效强度 >0 → 动态路径
+  return Object.values(layout.canvasFx.effects ?? {}).some((e) => e.strength > 0)
 }
 
 /** 归一化 → 像素 */

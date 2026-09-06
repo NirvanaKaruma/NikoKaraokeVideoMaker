@@ -304,11 +304,13 @@ function BackgroundLayer({
       const wantBreath = background.fx.bassBrightness > 0 || background.fx.bassHue > 0
       const bassV = wantBreath && analyzer ? bandEnergySmoothed(sample, aVis, 'bass', 0.4) : 0
       const period = beatPeriod(layout.visualizer.bpm, layout.visualizer.beatIntervalSec)
+      // 1.2.0 节拍起点偏移：拍包络用 tb（跳过前奏空白）；bg 脉冲/主图 kick 同拍
+      const tb = Math.max(0, aVis - (layout.visualizer.beatLeadSec ?? 0))
       const env =
         period != null
           ? beatsAt
-            ? beatEnvelopeCurve(aVis, period, 0.18, beatsAt)
-            : beatEnvelope(aVis, period)
+            ? beatEnvelopeCurve(tb, period, 0.18, (u: number) => beatsAt(Math.max(0, u)))
+            : beatEnvelope(tb, period)
           : 0
       const bright = breatheBrightRef.current
       if (bright) {
@@ -755,6 +757,7 @@ function SharedImageFxLayer({
   beatPulse,
   beatPeriodSec,
   beatsAt,
+  beatLeadSec,
   entry,
   layerFxSlotRef
 }: {
@@ -772,6 +775,8 @@ function SharedImageFxLayer({
   beatPeriodSec: number | null
   /** 变 BPM 蓄积拍数（可选：跨段变速节拍相位连续；缺省回退 beatEnvelope） */
   beatsAt?: ((t: number) => number) | null
+  /** 1.2.0 节拍起点偏移秒（拍包络用 tb，跳过前奏空白） */
+  beatLeadSec: number
   /** 入场动画（0.8.0 附加层专用：fade/slide/bounce；主图不传 = 无） */
   entry?: OverlayEntryConfig | null
   /** 每帧动效槽（SceneLayers 分发 frame(t, audioT)） */
@@ -866,11 +871,13 @@ function SharedImageFxLayer({
       // 微旋转：±rotateDeg° 慢速往复（16s 周期）
       const rotDeg = fx.rotateDeg > 0 ? fx.rotateDeg * Math.sin((twoPi * tt) / 16) : 0
       // 手动节拍 Kick 缩放（beat 起点微弹）——音频驱动 → 音频时间轴（前导期间无 kick）
+      // 1.2.0：拍包络用 tb（跳前奏空白）
+      const tb = Math.max(0, audioT - (beatLeadSec ?? 0))
       const env =
         beatPeriodSec != null
           ? beatsAt
-            ? beatEnvelopeCurve(audioT, beatPeriodSec, 0.18, beatsAt)
-            : beatEnvelope(audioT, beatPeriodSec)
+            ? beatEnvelopeCurve(tb, beatPeriodSec, 0.18, (u: number) => beatsAt(Math.max(0, u)))
+            : beatEnvelope(tb, beatPeriodSec)
           : 0
       const kick = env * beatPulse * 0.04
       fg.scale({ x: breatheS + kick, y: breatheS + kick })
@@ -957,6 +964,7 @@ function SharedImageLayer({
   beatPulse,
   beatPeriodSec,
   beatsAt,
+  beatLeadSec,
   entry,
   selected,
   locked,
@@ -976,6 +984,8 @@ function SharedImageLayer({
   beatPeriodSec: number | null
   /** 变 BPM 蓄积拍数（可选：跨段变速节拍相位连续） */
   beatsAt?: ((t: number) => number) | null
+  /** 1.2.0 节拍起点偏移秒（拍包络用 tb） */
+  beatLeadSec: number
   /** 入场动画（附加层专用；主图不传 = 无） */
   entry?: OverlayEntryConfig | null
   selected: boolean
@@ -1072,6 +1082,7 @@ function SharedImageLayer({
             beatPulse={beatPulse}
             beatPeriodSec={beatPeriodSec}
             beatsAt={beatsAt}
+            beatLeadSec={beatLeadSec}
             entry={entry}
             layerFxSlotRef={layerFxSlotRef}
           />
@@ -1167,6 +1178,7 @@ function MainImageLayer({
       beatPulse={layout.beat.pulse}
       beatPeriodSec={beatPeriod(layout.visualizer.bpm, layout.visualizer.beatIntervalSec)}
       beatsAt={beatsAt}
+      beatLeadSec={layout.visualizer.beatLeadSec ?? 0}
       selected={selectedId === 'mainImage'}
       locked={locked}
       snapCtxRef={snapCtxRef}
@@ -1192,7 +1204,8 @@ function OverlayLayer({
   slotRegistryRef,
   beatPulse,
   beatPeriodSec,
-  beatsAt
+  beatsAt,
+  beatLeadSec
 }: {
   cfg: OverlayLayerConfig
   imageElement: CanvasImageElement | null
@@ -1212,6 +1225,8 @@ function OverlayLayer({
   beatPeriodSec: number | null
   /** 变 BPM 蓄积拍数（可选：跨段变速节拍相位连续） */
   beatsAt?: ((t: number) => number) | null
+  /** 1.2.0 节拍起点偏移秒（拍包络用 tb） */
+  beatLeadSec: number
 }): React.JSX.Element {
   const localSlotRef = useRef<((t: number, audioT: number) => void) | null>(null)
   useEffect(() => {
@@ -1231,6 +1246,7 @@ function OverlayLayer({
       beatPulse={beatPulse}
       beatPeriodSec={beatPeriodSec}
       beatsAt={beatsAt}
+      beatLeadSec={beatLeadSec}
       entry={cfg.entry}
       selected={selected}
       locked={locked}
@@ -1897,6 +1913,7 @@ export function SceneLayers(props: SceneLayersProps): React.JSX.Element {
                     layout.visualizer.beatIntervalSec
                   )}
                   beatsAt={beatsAtFn}
+                  beatLeadSec={layout.visualizer.beatLeadSec ?? 0}
                 />
               </Layer>
             )

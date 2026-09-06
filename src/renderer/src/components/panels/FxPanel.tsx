@@ -13,6 +13,25 @@ import type {
 import type { EntryStyle } from '@shared/fx'
 import { useLocale } from '../../hooks/useLocale'
 import { DeferredSlider } from '../DeferredSlider'
+import { CANVAS_FX_TYPES, type CanvasFxItem, type CanvasFxType } from '@shared/layout'
+
+/** 特效显示名 i18n key */
+const FX_LABEL_KEY: Record<CanvasFxType, string> = {
+  vignette: 'fx.effect.vignette',
+  grain: 'fx.effect.grain',
+  scanline: 'fx.effect.scanline',
+  beatFlash: 'fx.effect.beatFlash',
+  lightLeak: 'fx.effect.lightLeak',
+  grayscale: 'fx.effect.grayscale',
+  beatScreenFlash: 'fx.effect.beatScreenFlash'
+}
+
+/** 生成新特效 id（预置五项固定 id 之外；随机后缀防碰撞） */
+function newFxId(type: CanvasFxType, effects: Record<string, CanvasFxItem>): string {
+  let id = 'fx-' + type
+  while (effects[id]) id += '-' + Math.random().toString(36).slice(2, 5)
+  return id
+}
 
 export interface FxPanelProps {
   backgroundFx: BackgroundConfig['fx']
@@ -39,6 +58,8 @@ export interface FxPanelProps {
   onAudioChange: (p: Partial<AudioEngineConfig>) => void
   onBeatFxChange: (p: Partial<BeatFxConfig>) => void
   onVisualizerChange: (p: Partial<VisualizerConfig>) => void
+  /** 1.2.0 音乐起点检测（返回前奏空白秒；无音频 → 0）；undefined = 未接线（按钮禁用） */
+  onDetectMusicStart?: () => number
 }
 
 const PARTICLE_PRESETS: { value: ParticlePreset; labelKey: string }[] = [
@@ -315,51 +336,69 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
       {subTab === 'canvas' && (
         <>
           <h2>{t('fx.canvasTitle')}</h2>
-          <DeferredSlider
-            label={(v) => t('fx.canvas.vignette', { v: Math.round(v * 100) })}
-            value={canvasFx.vignette}
-            min={0}
-            max={1}
-            step={0.01}
-            unitScale={100}
-            onCommit={(v) => props.onCanvasFxChange({ vignette: v })}
-          />
-          <DeferredSlider
-            label={(v) => t('fx.canvas.grain', { v: Math.round(v * 100) })}
-            value={canvasFx.grain}
-            min={0}
-            max={1}
-            step={0.01}
-            unitScale={100}
-            onCommit={(v) => props.onCanvasFxChange({ grain: v })}
-          />
-          <DeferredSlider
-            label={(v) => t('fx.canvas.scanline', { v: Math.round(v * 100) })}
-            value={canvasFx.scanline}
-            min={0}
-            max={1}
-            step={0.01}
-            unitScale={100}
-            onCommit={(v) => props.onCanvasFxChange({ scanline: v })}
-          />
-          <DeferredSlider
-            label={(v) => t('fx.canvas.beatFlash', { v: Math.round(v * 100) })}
-            value={canvasFx.beatFlash}
-            min={0}
-            max={1}
-            step={0.01}
-            unitScale={100}
-            onCommit={(v) => props.onCanvasFxChange({ beatFlash: v })}
-          />
-          <DeferredSlider
-            label={(v) => t('fx.canvas.lightLeak', { v: Math.round(v * 100) })}
-            value={canvasFx.lightLeak}
-            min={0}
-            max={1}
-            step={0.01}
-            unitScale={100}
-            onCommit={(v) => props.onCanvasFxChange({ lightLeak: v })}
-          />
+          {/* 1.2.0 特效列表：从全部类型添加 → 面板内调强度/移除（id 键控——关键帧路径稳定） */}
+          <label className="field">
+            <span>{t('fx.canvas.addEffect')}</span>
+            <select
+              value=""
+              disabled={CANVAS_FX_TYPES.every((ty) =>
+                Object.values(canvasFx.effects ?? {}).some((e) => e.type === ty)
+              )}
+              onChange={(e) => {
+                const ty = e.currentTarget.value as CanvasFxType
+                if (!ty) return
+                const effects = { ...canvasFx.effects }
+                const id = newFxId(ty, effects)
+                effects[id] = { type: ty, strength: 0 }
+                props.onCanvasFxChange({ effects })
+              }}
+            >
+              <option value="">{t('fx.canvas.chooseEffect')}</option>
+              {CANVAS_FX_TYPES.filter(
+                (ty) => !Object.values(canvasFx.effects ?? {}).some((e) => e.type === ty)
+              ).map((ty) => (
+                <option key={ty} value={ty}>
+                  {t(FX_LABEL_KEY[ty])}
+                </option>
+              ))}
+            </select>
+          </label>
+          {Object.keys(canvasFx.effects ?? {}).length === 0 && (
+            <p className="panel-note">{t('fx.canvas.noEffects')}</p>
+          )}
+          {Object.entries(canvasFx.effects ?? {}).map(([id, item]) => (
+            <div key={id} className="fx-item-row">
+              <span className="fx-item-name">{t(FX_LABEL_KEY[item.type])}</span>
+              <DeferredSlider
+                label={(v) => t('fx.canvas.strength', { v: Math.round(v * 100) })}
+                value={item.strength}
+                min={0}
+                max={1}
+                step={0.01}
+                unitScale={100}
+                onCommit={(v) =>
+                  props.onCanvasFxChange({
+                    effects: {
+                      ...canvasFx.effects,
+                      [id]: { ...item, strength: v }
+                    }
+                  })
+                }
+              />
+              <button
+                type="button"
+                className="mini-btn danger"
+                title={t('fx.canvas.removeEffect')}
+                onClick={() => {
+                  const effects = { ...canvasFx.effects }
+                  delete effects[id]
+                  props.onCanvasFxChange({ effects })
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
           <p className="panel-note">{t('fx.canvas.note')}</p>
         </>
       )}
@@ -435,6 +474,29 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
             onCommit={(v) => props.onVisualizerChange({ beatIntervalSec: v })}
           />
           <p className="panel-note">{t('fx.beat.note')}</p>
+          {/* 1.2.0 节拍起点偏移：解决不同歌曲前奏空白导致踩点/闪光错位（自动检测 + 手动可调） */}
+          <DeferredSlider
+            label={(v) => t('fx.beat.beatLead', { v: Math.round(v * 10) / 10 })}
+            value={visualizer.beatLeadSec ?? 0}
+            min={0}
+            max={20}
+            step={0.1}
+            onCommit={(v) => props.onVisualizerChange({ beatLeadSec: v })}
+          />
+          <div className="audio-row">
+            <button
+              type="button"
+              className="mini-btn"
+              disabled={!props.onDetectMusicStart}
+              onClick={() => {
+                const sec = props.onDetectMusicStart?.() ?? 0
+                if (sec > 0) props.onVisualizerChange({ beatLeadSec: Math.round(sec * 10) / 10 })
+              }}
+            >
+              {t('fx.beat.alignMusicStart')}
+            </button>
+          </div>
+          <p className="panel-note">{t('fx.beat.beatLeadNote')}</p>
           {/* 无节拍源时粒子只有常速漂移、爆发不生效——提示需先设 BPM/周期（0.6.0 用户问"粒子爆发是什么"） */}
           {visualizer.bpm == null &&
             visualizer.beatIntervalSec == null &&

@@ -29,21 +29,27 @@ export function flashIntensity(
   return Math.min(1, energyAttack(energy, t, 'bass', 0.15) * strength * 1.2)
 }
 
-/** 绘制全部叠加（按 暗角→颗粒→扫描线→闪光→漏光 顺序；参数 0 自动跳过） */
+/** 绘制全部叠加（按 灰调→暗角→颗粒→扫描线→踩点闪光→漏光→乐拍闪光 顺序；强度 0 自动跳过） */
 export interface CanvasFxDrawOpts {
-  /** 视觉时间（秒，已含 offset） */
+  /** 视觉时间（秒，已含 offset）；颗粒/漏光等漂移用它 */
   t: number
   vignette: number
   grain: number
   scanline: number
   beatFlash: number
   lightLeak: number
+  /** 灰调强度 0–1（1.2.0）：0=彩色，1=完全灰度 */
+  grayscale: number
+  /** 乐拍闪光强度 0–1（1.2.0）：按节拍源触发的全屏白闪（与踩点闪光的能量触发区分） */
+  beatScreenFlash: number
   /** 分带能量采样器（踩点闪光用；导出/预览都传 bandEnergiesAt 包装） */
   energy?: (t: number) => BandEnergies
   /** 手动节拍源（0.6.0）：>0 时踩点闪光优先按 beat 包络（替代能量阶跃）；null/0 = 能量阶跃 */
   beatPeriodSec?: number | null
   /** 变 BPM 蓄积拍数（beatsAt = ∫du/period(u)，见 timeline.beatTimeAt）：提供时拍相位跨变速连续 */
   beatsAt?: (t: number) => number
+  /** 节拍起点偏移秒（1.2.0）：拍包络用 tb = t − beatLeadSec（>0 跳过前奏空白；不影响视觉时间） */
+  beatLeadSec?: number
   /** 漏光素材（内置生成一次并复用）；null = 首次调用时惰性生成 */
   leakSprite?: HTMLCanvasElement | null
 }
@@ -113,6 +119,18 @@ export function drawCanvasFx(
   const prevAlpha = ctx.globalAlpha
   const prevComposite = ctx.globalCompositeOperation
 
+  // 0) 灰调（1.2.0）：saturation 合成 —— 把彩色压向灰度；strength 0→1 = 0→100% 灰度化
+  if (o.grayscale > 0) {
+    const s = Math.min(1, Math.max(0, o.grayscale))
+    // saturation=0 完全去饱和度；s 在 0~1 之间用 alpha 混合（1 时 sat=0，0 时无效果）
+    ctx.save()
+    ctx.globalAlpha = s
+    ctx.globalCompositeOperation = 'saturation'
+    ctx.fillStyle = 'hsl(0, 100%, 50%)'
+    ctx.fillRect(0, 0, w, h)
+    ctx.restore()
+  }
+
   // 1) 暗角：径向渐变（中心透明 → 边缘黑）
   if (o.vignette > 0) {
     const r = Math.hypot(w, h) / 2
@@ -149,12 +167,14 @@ export function drawCanvasFx(
   }
 
   // 4) 踩点闪光：手动节拍源优先（beat 包络），否则 bass 能量阶跃 → 白闪（全屏叠白）
+  // 1.2.0：拍包络统一使用 tb = t − beatLeadSec（节拍起点偏移：跳过前奏空白）
   const bp = o.beatPeriodSec
+  const tb = Math.max(0, o.t - (o.beatLeadSec ?? 0))
   const fi =
     bp != null && bp > 0
       ? Math.min(
           1,
-          (o.beatsAt ? beatEnvelopeCurve(o.t, bp, 0.18, o.beatsAt) : beatEnvelope(o.t, bp)) *
+          (o.beatsAt ? beatEnvelopeCurve(tb, bp, 0.18, o.beatsAt) : beatEnvelope(tb, bp)) *
             o.beatFlash *
             1.3
         )
@@ -162,6 +182,21 @@ export function drawCanvasFx(
   if (fi > 0.01) {
     ctx.fillStyle = FLASH_COLOR + (fi * 0.55).toFixed(3) + ')'
     ctx.fillRect(0, 0, w, h)
+  }
+
+  // 4.5) 乐拍闪光（1.2.0）：按节拍源触发的全屏白闪——与踩点闪光的能量触发区分，
+  // 只走 beat 包络（无节拍源则本特效不生效）
+  if (o.beatScreenFlash > 0 && bp != null && bp > 0) {
+    const fi2 = Math.min(
+      1,
+      (o.beatsAt ? beatEnvelopeCurve(tb, bp, 0.18, o.beatsAt) : beatEnvelope(tb, bp)) *
+        o.beatScreenFlash *
+        1.15
+    )
+    if (fi2 > 0.01) {
+      ctx.fillStyle = FLASH_COLOR + (fi2 * 0.5).toFixed(3) + ')'
+      ctx.fillRect(0, 0, w, h)
+    }
   }
 
   // 5) 光斑/漏光：暖色斜光（screen 混合；位置/角度随 t 缓慢漂移，确定性）

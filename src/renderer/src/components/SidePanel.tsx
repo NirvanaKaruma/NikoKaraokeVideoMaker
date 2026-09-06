@@ -128,6 +128,8 @@ export interface SidePanelProps {
   visualizerForBeat: VisualizerConfig
   onBeatFxChange: (patch: Partial<BeatFxConfig>) => void
   onVisualizerForBeatChange: (patch: Partial<VisualizerConfig>) => void
+  /** 1.2.0 音乐起点检测（透传 FxPanel 对齐按钮） */
+  onDetectMusicStart?: () => number
   // 编辑上下文（1.0.0 T4）：当前编辑对象条
   editLabel: string
   editIsSegment: boolean
@@ -315,6 +317,7 @@ export function SidePanel(props: SidePanelProps): React.JSX.Element {
             visualizer={props.visualizerForBeat}
             onBeatFxChange={props.onBeatFxChange}
             onVisualizerChange={props.onVisualizerForBeatChange}
+            onDetectMusicStart={props.onDetectMusicStart}
           />
         )}
         {tab === 'keyframes' && (

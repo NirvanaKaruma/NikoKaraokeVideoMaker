@@ -436,6 +436,7 @@ export const en = {
     beatPreset: 'Particle preset',
     beatBpm: 'BPM (beats per minute)',
     beatInterval: 'Period (sec per beat)',
+    fxStrength: 'Strength',
     easingBounce: 'Bounce',
     songTitleFont: 'Title font size',
     artistFont: 'Artist font size',
@@ -624,7 +625,21 @@ export const en = {
       scanline: 'Scanlines: {v}%',
       beatFlash: 'Beat flash: {v}%',
       lightLeak: 'Light leak: {v}%',
-      note: 'Beat flash is triggered by bass energy jumps.'
+      note: 'Beat flash is triggered by bass energy jumps.',
+      addEffect: 'Add effect',
+      chooseEffect: 'Choose from list…',
+      noEffects: 'No effects yet — add one from the list above.',
+      removeEffect: 'Remove this effect',
+      strength: 'Strength: {v}%'
+    },
+    effect: {
+      vignette: 'Vignette',
+      grain: 'Grain',
+      scanline: 'Scanlines',
+      beatFlash: 'Beat flash',
+      lightLeak: 'Light leak',
+      grayscale: 'Grayscale',
+      beatScreenFlash: 'Beat flash (screen)'
     },
     introOutro: {
       introFade: 'Intro fade from black: {v}s',
@@ -652,7 +667,11 @@ export const en = {
       presetSakura: 'Sakura',
       presetStar: 'Stars',
       presetBubble: 'Bubbles',
-      particleDensity: 'Particle density: {v}%'
+      particleDensity: 'Particle density: {v}%',
+      beatLead: 'Beat start: {v}s',
+      alignMusicStart: 'Align to music start',
+      beatLeadNote:
+        'Some songs have silence at the beginning; if beats/flashes are off, align the music start here (auto-detect or adjust the slider).'
     },
     audioTitle: 'Audio (KTV)',
     audio: {

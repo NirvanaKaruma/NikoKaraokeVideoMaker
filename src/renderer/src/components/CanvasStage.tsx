@@ -50,12 +50,7 @@ function CanvasFxOverlay({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const lastSigRef = useRef<string>('')
   const enabled =
-    canvasFx.vignette > 0 ||
-    canvasFx.grain > 0 ||
-    canvasFx.scanline > 0 ||
-    canvasFx.beatFlash > 0 ||
-    canvasFx.lightLeak > 0 ||
-    beat.particleDensity > 0
+    Object.values(canvasFx.effects ?? {}).some((e) => e.strength > 0) || beat.particleDensity > 0
 
   useEffect(() => {
     if (!enabled) return
@@ -67,19 +62,20 @@ function CanvasFxOverlay({
       // 音频时间轴：playTimeRef 为总轴（含前导）；前导期间 < 0 → 不叠加（与导出一致）
       const tAudio = (playTimeRef?.current ?? 0) - (leadSec ?? 0)
       const t = Math.max(0, tAudio) + offset
+      // 1.2.0：特效列表序列化进 sig（增删/强度/类型变化都触发重绘）
+      const fxSig = Object.entries(canvasFx.effects ?? {})
+        .map(([id, e]) => id + ':' + e.type + ':' + e.strength)
+        .join(',')
       const sig = [
         tAudio.toFixed(3),
-        canvasFx.vignette,
-        canvasFx.grain,
-        canvasFx.scanline,
-        canvasFx.beatFlash,
-        canvasFx.lightLeak,
+        fxSig,
         beat.pulse,
         beat.burst,
         beat.particlePreset,
         beat.particleDensity,
         visualizer.bpm,
         visualizer.beatIntervalSec,
+        visualizer.beatLeadSec ?? 0,
         analyzer ? 1 : 0
       ].join('|')
       if (sig === lastSigRef.current) return
@@ -92,11 +88,13 @@ function CanvasFxOverlay({
       // 前导段：纯黑（舞台内 intro 黑幕）——粒子/后期全部跳过，防止把黑场打扫成"灰"
       if (tAudio < 0) return
       const period = beatPeriod(visualizer.bpm, visualizer.beatIntervalSec)
-      const env = period != null ? beatEnvelope(t, period) : 0
+      // 1.2.0 节拍起点偏移：拍包络用 tb（跳过前奏空白）；粒子/闪光同拍
+      const tb = Math.max(0, t - (visualizer.beatLeadSec ?? 0))
+      const env = period != null ? beatEnvelope(tb, period) : 0
       // 粒子：beat 爆发 boost（音乐响应）
       if (beat.particleDensity > 0) {
         const particles = particlesAt(
-          t,
+          tb,
           beat.particlePreset,
           beat.particleDensity,
           env * beat.burst,
@@ -105,19 +103,31 @@ function CanvasFxOverlay({
         )
         drawParticles(ctx, particles)
       }
+      // 1.2.0：特效列表铺平（渲染顺序 = 插入序）
+      const cfxFlat = Object.values(canvasFx.effects ?? {}).reduce<Record<string, number>>(
+        (acc, e) => {
+          acc[e.type] = e.strength
+          return acc
+        },
+        {}
+      )
+      const fxStr = (type: string): number => cfxFlat[type] ?? 0
       const feed: CanvasFxDrawOpts = {
         t,
-        vignette: canvasFx.vignette,
-        grain: canvasFx.grain,
-        scanline: canvasFx.scanline,
-        beatFlash: canvasFx.beatFlash,
-        lightLeak: canvasFx.lightLeak,
+        vignette: fxStr('vignette'),
+        grain: fxStr('grain'),
+        scanline: fxStr('scanline'),
+        beatFlash: fxStr('beatFlash'),
+        lightLeak: fxStr('lightLeak'),
+        grayscale: fxStr('grayscale'),
+        beatScreenFlash: fxStr('beatScreenFlash'),
         energy: analyzer
           ? (tt: number) =>
               bandEnergiesAt(analyzer, tt + offset, visualizer.barCount, visualizer.sensitivity)
           : undefined,
         beatPeriodSec: period,
         beatsAt,
+        beatLeadSec: visualizer.beatLeadSec ?? 0,
         leakSprite: undefined
       }
       drawCanvasFx(ctx, feed, c.width, c.height)

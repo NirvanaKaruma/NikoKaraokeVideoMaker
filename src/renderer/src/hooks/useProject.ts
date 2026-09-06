@@ -16,7 +16,8 @@ import {
   ProjectLayout,
   TextLayerConfig,
   VisualizerConfig,
-  defaultLayerOrder
+  defaultLayerOrder,
+  migrateCanvasFx
 } from '@shared/layout'
 import {
   clampSegmentBoundsToNeighbors,
@@ -1172,7 +1173,8 @@ export function useProject(): {
         // 其余节（0.4–0.9 时代的存档缺少后来新增的节——如 editor/audio/beat/canvasFx/introOutro），
         // 与默认值深合并：旧档缺字段回落默认、新档包含的全部保留
         beat: { ...base.beat, ...incoming.beat },
-        canvasFx: { ...base.canvasFx, ...incoming.canvasFx },
+        // 1.2.0：特效列表化迁移（旧档 5 数字字段 → effects 对象；幂等）
+        canvasFx: migrateCanvasFx(incoming.canvasFx ?? base.canvasFx),
         introOutro: { ...base.introOutro, ...incoming.introOutro },
         audio: { ...base.audio, ...incoming.audio },
         editor: { ...base.editor, ...incoming.editor },

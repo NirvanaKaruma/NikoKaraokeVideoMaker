@@ -12,6 +12,7 @@ smoke-*-report.json
 .electron-builder-cache/
 TEST-ARTIFACTS/
 .plan/
+docs/
 
 # 版本化过程文件（里程碑任务清单快照——历史过程，不入库）
 nikokaraoke-*.md
@@ -20,3 +21,6 @@ vislog*.txt
 
 # 本地专用（不随公开仓库）
 CLAUDE.md
+
+# 开发文档（1.2.0：GitHub 上不暴露，保留本地供开发参考）
+docs/

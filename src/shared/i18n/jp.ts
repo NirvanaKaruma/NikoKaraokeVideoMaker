@@ -440,6 +440,7 @@ export const jp = {
     beatPreset: 'パーティクルプリセット',
     beatBpm: 'BPM（毎分拍数）',
     beatInterval: '周期（秒/拍）',
+    fxStrength: '強度',
     easingBounce: 'バウンス',
     songTitleFont: '曲名フォントサイズ',
     artistFont: 'アーティストフォントサイズ',
@@ -630,7 +631,21 @@ export const jp = {
       scanline: 'スキャンライン：{v}%',
       beatFlash: 'ビートフラッシュ：{v}%',
       lightLeak: 'ライトリーク：{v}%',
-      note: 'ビートフラッシュは低音エネルギーの立ち上がりで発火します。'
+      note: 'ビートフラッシュは低音エネルギーの立ち上がりで発火します。',
+      addEffect: 'エフェクトを追加',
+      chooseEffect: 'リストから選択…',
+      noEffects: 'エフェクトはまだありません — 上のリストから追加してください。',
+      removeEffect: 'このエフェクトを削除',
+      strength: '強度：{v}%'
+    },
+    effect: {
+      vignette: 'ビネット',
+      grain: 'グレイン',
+      scanline: 'スキャンライン',
+      beatFlash: 'ビートフラッシュ',
+      lightLeak: 'ライトリーク',
+      grayscale: 'グレースケール',
+      beatScreenFlash: 'ビート画面フラッシュ'
     },
     introOutro: {
       introFade: 'イントロ黒フェード：{v}s',
@@ -658,7 +673,11 @@ export const jp = {
       presetSakura: '桜',
       presetStar: '星空',
       presetBubble: '泡',
-      particleDensity: 'パーティクル密度：{v}%'
+      particleDensity: 'パーティクル密度：{v}%',
+      beatLead: 'ビート開始：{v}s',
+      alignMusicStart: '音楽の始まりに合わせる',
+      beatLeadNote:
+        '曲の冒頭に無音部分があると、ビート/フラッシュが伴奏とズレることがあります。ここで音楽の開始位置を合わせられます（自動検出またはスライダーで手動調整）。'
     },
     audioTitle: 'オーディオ（KTV）',
     audio: {

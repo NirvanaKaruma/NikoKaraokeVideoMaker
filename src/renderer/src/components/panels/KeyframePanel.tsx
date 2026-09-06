@@ -108,7 +108,28 @@ export function KeyframePanel(props: KeyframePanelProps): React.JSX.Element {
       mk(b + 'fx.glowPulse', 'kf.ovGlow', 'number', 0, 1, 0.01, 100)
     ]
   })
-  const allEntries: KeyframeCatalogEntry[] = [...KEYFRAME_CATALOG, ...overlayEntries]
+  /**
+   * 1.2.0 后期特效关键帧条目（id 键控集合通用模板）：特效增删不漂移路径
+   * （canvasFx.effects.<id>.strength——稳定 id 锚；与 texts.extraTexts 同款约定）。
+   */
+  const canvasFxEntries: (KeyframeCatalogEntry & { dynamic: true; id: string })[] = Object.entries(
+    props.view.canvasFx.effects ?? {}
+  ).map(([id]) => ({
+    path: 'canvasFx.effects.' + id + '.strength',
+    labelKey: 'kf.fxStrength',
+    kind: 'number' as const,
+    min: 0,
+    max: 1,
+    step: 0.01,
+    displayScale: 100,
+    dynamic: true,
+    id
+  }))
+  const allEntries: KeyframeCatalogEntry[] = [
+    ...KEYFRAME_CATALOG,
+    ...overlayEntries,
+    ...canvasFxEntries
+  ]
   const entry = selPath ? (allEntries.find((c) => c.path === selPath) ?? null) : null
   const track = selPath ? (props.tracks.find((x) => x.path === selPath) ?? null) : null
   const frames = track?.frames ?? []
@@ -158,7 +179,12 @@ export function KeyframePanel(props: KeyframePanelProps): React.JSX.Element {
   const framePropLabel = (path: string): string => {
     const c = allEntries.find((x) => x.path === path)
     if (!c) return path
-    const dyn = c as KeyframeCatalogEntry & { dynamic?: boolean; idx?: number }
+    const dyn = c as KeyframeCatalogEntry & { dynamic?: boolean; idx?: number; id?: string }
+    if (dyn.dynamic && dyn.id != null && dyn.path.startsWith('canvasFx.effects.')) {
+      // 1.2.0 特效条目：特效名 · 强度（id 即 type，取特效显示名）
+      const fxKey = 'fx.effect.' + dyn.id
+      return t(fxKey) + ' · ' + t(c.labelKey)
+    }
     return dyn.dynamic
       ? t('overlay.layerI', { i: (dyn.idx ?? 0) + 1 }) + ' · ' + t(c.labelKey)
       : t(c.labelKey)
@@ -384,10 +410,7 @@ export function KeyframePanel(props: KeyframePanelProps): React.JSX.Element {
               <div className="kf-track-list">
                 {entriesG.map((c) => {
                   const has = props.tracks.some((x) => x.path === c.path && x.frames.length > 0)
-                  const dyn = c as KeyframeCatalogEntry & { dynamic?: boolean; idx?: number }
-                  const label = dyn.dynamic
-                    ? t('overlay.layerI', { i: (dyn.idx ?? 0) + 1 }) + ' · ' + t(c.labelKey)
-                    : t(c.labelKey)
+                  const label = framePropLabel(c.path)
                   return (
                     <button
                       key={c.path}

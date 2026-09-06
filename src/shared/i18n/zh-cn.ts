@@ -438,6 +438,7 @@ export const zhCn = {
     beatPreset: '粒子预设',
     beatBpm: 'BPM',
     beatInterval: '周期（秒/次）',
+    fxStrength: '强度',
     easingBounce: '弹跳',
     songTitleFont: '歌名字号',
     artistFont: '作者字号',
@@ -597,7 +598,22 @@ export const zhCn = {
       scanline: '扫描线：{v}%',
       beatFlash: '踩点闪光：{v}%',
       lightLeak: '光斑 / 漏光：{v}%',
-      note: '踩点闪光由低音能量跃升触发。'
+      note: '踩点闪光由低音能量跃升触发。',
+      // 1.2.0 特效列表（命名通俗：灰调/乐拍闪光等）
+      addEffect: '添加特效',
+      chooseEffect: '从列表选择…',
+      noEffects: '暂无特效——从上方列表添加。',
+      removeEffect: '移除该特效',
+      strength: '强度：{v}%'
+    },
+    effect: {
+      vignette: '暗角',
+      grain: '颗粒',
+      scanline: '扫描线',
+      beatFlash: '踩点闪光',
+      lightLeak: '光漏',
+      grayscale: '灰调',
+      beatScreenFlash: '乐拍闪光'
     },
     introOutro: {
       introFade: '片头黑场淡入：{v}s',
@@ -625,7 +641,11 @@ export const zhCn = {
       presetSakura: '樱花',
       presetStar: '星空',
       presetBubble: '气泡',
-      particleDensity: '粒子密度：{v}%'
+      particleDensity: '粒子密度：{v}%',
+      beatLead: '节拍起点：{v}s',
+      alignMusicStart: '按音乐起点对齐',
+      beatLeadNote:
+        '部分歌曲开头有前奏空白，踩点/闪光与伴奏错位时，可在这里对齐音乐起点（自动检测或用滑块手动调整）。'
     },
     audioTitle: '音频工程',
     audio: {

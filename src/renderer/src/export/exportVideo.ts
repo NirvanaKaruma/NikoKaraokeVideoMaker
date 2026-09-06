@@ -348,12 +348,14 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
   const fxState: SmoothFxState = { prev: null, peak: null }
   const vizCfg = layout.visualizer
   const cfxCfg = layout.canvasFx
-  const cfxOn =
-    cfxCfg.vignette > 0 ||
-    cfxCfg.grain > 0 ||
-    cfxCfg.scanline > 0 ||
-    cfxCfg.beatFlash > 0 ||
-    cfxCfg.lightLeak > 0
+  // 1.2.0：特效列表（预先按 id 铺平；渲染顺序 = 插入序；全部 0 → 关闭整条管线）
+  const cfxFlat = Object.values(cfxCfg.effects ?? {}).reduce<Record<string, number>>((acc, e) => {
+    acc[e.type] = e.strength
+    return acc
+  }, {})
+  const fxStr = (type: string): number => cfxFlat[type] ?? 0
+  const cfxOn = Object.values(cfxCfg.effects ?? {}).some((e) => e.strength > 0)
+  const beatLead = layout.visualizer.beatLeadSec ?? 0
   const cfxEnergy = (tt: number): ReturnType<typeof bandEnergiesAt> =>
     bandEnergiesAt(analyzer!, tt, vizCfg.barCount, vizCfg.sensitivity)
   const tOffset = vizCfg.offsetMs / 1000
@@ -457,13 +459,18 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
         const period = beatPeriod(vizCfg.bpm, vizCfg.beatIntervalSec)
         // 变 BPM：蓄积拍数（分段常量积分）→ 跨段变速/换节拍源时拍相位连续
         const beatsAt = (u: number): number => beatTimeAt(layout, u)
-        const env = period != null ? beatEnvelopeCurve(audioT + tOffset, period, 0.18, beatsAt) : 0
+        // 1.2.0 节拍起点偏移：拍包络用 tb（跳过前奏空白）
+        const tb = Math.max(0, audioT + tOffset - (vizCfg.beatLeadSec ?? 0))
+        const env =
+          period != null
+            ? beatEnvelopeCurve(tb, period, 0.18, (u: number) => beatsAt(Math.max(0, u)))
+            : 0
         const beatCfg = layout.beat
         if (beatCfg.particleDensity > 0) {
           drawParticles(
             ctx,
             particlesAt(
-              audioT + tOffset,
+              tb,
               beatCfg.particlePreset,
               beatCfg.particleDensity,
               env * beatCfg.burst,
@@ -478,14 +485,17 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
             ctx,
             {
               t: audioT + tOffset,
-              vignette: cfxCfg.vignette,
-              grain: cfxCfg.grain,
-              scanline: cfxCfg.scanline,
-              beatFlash: cfxCfg.beatFlash,
-              lightLeak: cfxCfg.lightLeak,
+              vignette: fxStr('vignette'),
+              grain: fxStr('grain'),
+              scanline: fxStr('scanline'),
+              beatFlash: fxStr('beatFlash'),
+              lightLeak: fxStr('lightLeak'),
+              grayscale: fxStr('grayscale'),
+              beatScreenFlash: fxStr('beatScreenFlash'),
               energy: cfxEnergy,
               beatPeriodSec: period,
-              beatsAt
+              beatsAt,
+              beatLeadSec: beatLead
             },
             resolution.width,
             resolution.height

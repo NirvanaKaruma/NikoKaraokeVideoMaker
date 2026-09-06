@@ -777,6 +777,25 @@ body {
   color: var(--ev-c-text-3);
 }
 
+/* 1.2.0 特效列表行：名称 + 强度滑块 + 移除 */
+.fx-item-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fx-item-row .fx-item-name {
+  min-width: 96px;
+  font-size: 12px;
+  color: var(--ev-c-text-1);
+}
+
+.fx-item-row .field {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
 /* 1.1.1 自定义文本框区（文本样式页尾部） */
 .text-extra-section {
   border-top: 1px solid var(--ev-c-gray-2);

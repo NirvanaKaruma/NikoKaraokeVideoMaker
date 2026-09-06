@@ -29,12 +29,12 @@ KTV 字幕底视频生成器（Windows 桌面应用）：输入歌曲名、作�
 
 ### 常用快捷键
 
-| 快捷键 | 功能 |
-| ------ | ---- |
-| Space | 播放 / 暂停预览 |
-| Ctrl+Z / Ctrl+Shift+Z | 撤销 / 重做 |
-| Ctrl+S | 保存工程 |
-| Ctrl+E | 打开导出 |
+| 快捷键                | 功能            |
+| --------------------- | --------------- |
+| Space                 | 播放 / 暂停预览 |
+| Ctrl+Z / Ctrl+Shift+Z | 撤销 / 重做     |
+| Ctrl+S                | 保存工程        |
+| Ctrl+E                | 打开导出        |
 
 > 全部快捷键可在「设置 → 快捷键」中改绑。
 
@@ -73,4 +73,4 @@ npm run dev
 npm run build:win
 ```
 
-完整开发文档见 **[docs/README-dev.md](docs/README-dev.md)**；发布流程见 **[docs/RELEASE.md](docs/RELEASE.md)**。
+> 源码构建与发布流程以仓库内开发文档为准（未随仓库公开；需要时向维护者索取）。

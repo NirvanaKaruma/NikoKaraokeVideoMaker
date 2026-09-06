@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type Konva from 'konva'
-import { SUBTITLE_ZONE_Y, defaultLayerOrder, type ProjectLayout } from '@shared/layout'
+import {
+  SUBTITLE_ZONE_Y,
+  defaultCanvasFxConfig,
+  defaultLayerOrder,
+  type ProjectLayout
+} from '@shared/layout'
 import { beatTimeAt, resolveLayoutAt, segmentOverlaps, setByPath } from '@shared/timeline'
 import { resolvedSnapshotKey } from '@shared/tlDiff'
 import { useLocale } from './hooks/useLocale'
@@ -746,7 +751,16 @@ async function runAudioSmoke(
     octx.fillRect(0, 0, 320, 180)
     drawCanvasFx(
       octx,
-      { t: 1.0, vignette: 0.85, grain: 0, scanline: 0, beatFlash: 0, lightLeak: 0 },
+      {
+        t: 1.0,
+        vignette: 0.85,
+        grain: 0,
+        scanline: 0,
+        beatFlash: 0,
+        lightLeak: 0,
+        grayscale: 0,
+        beatScreenFlash: 0
+      },
       320,
       180
     )
@@ -762,7 +776,16 @@ async function runAudioSmoke(
     octx.fillRect(0, 0, 320, 180)
     drawCanvasFx(
       octx,
-      { t: 2.0, vignette: 0, grain: 0.5, scanline: 0, beatFlash: 0, lightLeak: 0 },
+      {
+        t: 2.0,
+        vignette: 0,
+        grain: 0.5,
+        scanline: 0,
+        beatFlash: 0,
+        lightLeak: 0,
+        grayscale: 0,
+        beatScreenFlash: 0
+      },
       320,
       180
     )
@@ -771,7 +794,16 @@ async function runAudioSmoke(
     octx.fillRect(0, 0, 320, 180)
     drawCanvasFx(
       octx,
-      { t: 2.0, vignette: 0, grain: 0.5, scanline: 0, beatFlash: 0, lightLeak: 0 },
+      {
+        t: 2.0,
+        vignette: 0,
+        grain: 0.5,
+        scanline: 0,
+        beatFlash: 0,
+        lightLeak: 0,
+        grayscale: 0,
+        beatScreenFlash: 0
+      },
       320,
       180
     )
@@ -781,7 +813,16 @@ async function runAudioSmoke(
       octx.fillRect(0, 0, 320, 180)
       drawCanvasFx(
         octx,
-        { t: 2.0 + 1 / 24, vignette: 0, grain: 0.5, scanline: 0, beatFlash: 0, lightLeak: 0 },
+        {
+          t: 2.0 + 1 / 24,
+          vignette: 0,
+          grain: 0.5,
+          scanline: 0,
+          beatFlash: 0,
+          lightLeak: 0,
+          grayscale: 0,
+          beatScreenFlash: 0
+        },
         320,
         180
       )
@@ -940,6 +981,8 @@ async function runAudioSmoke(
         scanline: 0,
         beatFlash: 1,
         lightLeak: 0,
+        grayscale: 0,
+        beatScreenFlash: 0,
         beatPeriodSec: 0.5
       },
       320,
@@ -957,6 +1000,8 @@ async function runAudioSmoke(
         scanline: 0,
         beatFlash: 1,
         lightLeak: 0,
+        grayscale: 0,
+        beatScreenFlash: 0,
         beatPeriodSec: 0.5
       },
       320,
@@ -971,7 +1016,7 @@ async function runAudioSmoke(
   }
 
   // 复位全部动效（防污染后续检查/导出）
-  project.updateCanvasFx({ vignette: 0, grain: 0, scanline: 0, beatFlash: 0, lightLeak: 0 })
+  project.updateCanvasFx({ effects: defaultCanvasFxConfig().effects })
   project.updateIntroOutro({ introFade: 0, introTitleCard: 0, outroFade: 0 })
   project.updateBackgroundFx({ kenBurns: 0, bassBrightness: 0, bassHue: 0 })
   project.updateVisualizer({ bpm: null, beatIntervalSec: null })
@@ -1666,7 +1711,16 @@ function App(): React.JSX.Element {
       project.updateBackgroundFx({ kenBurns: 0.05, kenBurnsDuration: 30, bassBrightness: 0.4 })
       project.updateImageFx({ breathe: 0.3, rotateDeg: 1.5, glowPulse: 0.4, border: 0.008 })
       project.updateTextEntry('songTitle', { type: 'typewriter', durationSec: 1.2 })
-      project.updateCanvasFx({ vignette: 0.5, grain: 0.2, scanline: 0.15, lightLeak: 0.3 })
+      project.updateCanvasFx({
+        effects: {
+          vignette: { type: 'vignette', strength: 0.5 },
+          grain: { type: 'grain', strength: 0.2 },
+          scanline: { type: 'scanline', strength: 0.15 },
+          lightLeak: { type: 'lightLeak', strength: 0.3 },
+          grayscale: { type: 'grayscale', strength: 0.35 },
+          beatScreenFlash: { type: 'beatScreenFlash', strength: 0.25 }
+        }
+      })
       project.updateIntroOutro({ introFade: 1, introTitleCard: 2, outroFade: 1 })
       project.updateVisualizer({ bpm: 120 })
       project.updateBeatFx({ pulse: 0.8, burst: 1, particlePreset: 'snow', particleDensity: 0.6 })
@@ -1676,7 +1730,7 @@ function App(): React.JSX.Element {
         project.updateBackgroundFx({ kenBurns: 0.05, kenBurnsDuration: 30, bassBrightness: 0 })
         project.updateImageFx({ breathe: 0, rotateDeg: 0, glowPulse: 0, border: 0 })
         project.updateTextEntry('songTitle', { type: 'none' })
-        project.updateCanvasFx({ vignette: 0, grain: 0, scanline: 0, lightLeak: 0 })
+        project.updateCanvasFx({ effects: defaultCanvasFxConfig().effects })
         project.updateBeatFx({ pulse: 0, burst: 0, particleDensity: 0 })
         if (fxMode === 'kb0') project.updateBackground({ blur: 0 })
       }
@@ -1754,7 +1808,7 @@ function App(): React.JSX.Element {
       })
       project.updateImageFx({ breathe: 0, rotateDeg: 0, glowPulse: 0, border: 0 })
       project.updateTextEntry('songTitle', { type: 'none' })
-      project.updateCanvasFx({ vignette: 0, grain: 0, scanline: 0, beatFlash: 0, lightLeak: 0 })
+      project.updateCanvasFx({ effects: defaultCanvasFxConfig().effects })
       project.updateIntroOutro({ introFade: 0, introTitleCard: 0, outroFade: 0 })
       project.updateVisualizer({ bpm: null, beatIntervalSec: null })
       project.updateBeatFx({ pulse: 0, burst: 0, particleDensity: 0 })
@@ -2129,11 +2183,13 @@ function App(): React.JSX.Element {
       })
       project.updateVisualizer({ bpm: 120 })
       project.updateCanvasFx({
-        vignette: 0.25,
-        grain: 0.1,
-        scanline: 0.05,
-        beatFlash: 0.2,
-        lightLeak: 0.15
+        effects: {
+          vignette: { type: 'vignette', strength: 0.25 },
+          grain: { type: 'grain', strength: 0.1 },
+          scanline: { type: 'scanline', strength: 0.05 },
+          beatFlash: { type: 'beatFlash', strength: 0.2 },
+          lightLeak: { type: 'lightLeak', strength: 0.15 }
+        }
       })
       project.updateIntroOutro({ introFade: 0.8, outroFade: 0.8 })
       project.updateAudioEngine({ leadMs: 120, fadeInSec: 0.5, fadeOutSec: 0.6 })
@@ -2634,6 +2690,7 @@ function App(): React.JSX.Element {
             visualizerForBeat={panelView.visualizer}
             onBeatFxChange={project.updateBeatFx}
             onVisualizerForBeatChange={project.updateVisualizer}
+            onDetectMusicStart={pb.detectMusicStart}
             editLabel={edit.label}
             editIsSegment={edit.isSegment}
             onEditGlobal={() => {

@@ -6,6 +6,8 @@ import {
   LOGICAL_WIDTH,
   RESOLUTIONS,
   clampNormRect,
+  defaultCanvasFxConfig,
+  migrateCanvasFx,
   videoBitrateKbpsFor,
   defaultLayerOrder,
   hasCustomLayerOrder,
@@ -81,11 +83,9 @@ describe('归一化布局模型', () => {
     expect(img.border).toBe(0)
     expect(DEFAULT_LAYOUT.texts.songTitle.entry.type).toBe('none')
     expect(DEFAULT_LAYOUT.texts.artist.entry.type).toBe('none')
-    expect(DEFAULT_LAYOUT.canvasFx.vignette).toBe(0)
-    expect(DEFAULT_LAYOUT.canvasFx.grain).toBe(0)
-    expect(DEFAULT_LAYOUT.canvasFx.scanline).toBe(0)
-    expect(DEFAULT_LAYOUT.canvasFx.beatFlash).toBe(0)
-    expect(DEFAULT_LAYOUT.canvasFx.lightLeak).toBe(0)
+    // 1.2.0 特效列表化：默认预置 5 项且强度全 0
+    expect(Object.values(DEFAULT_LAYOUT.canvasFx.effects).every((e) => e.strength === 0)).toBe(true)
+    expect(Object.values(DEFAULT_LAYOUT.canvasFx.effects)).toHaveLength(5)
     expect(DEFAULT_LAYOUT.introOutro.introFade).toBe(0)
     expect(DEFAULT_LAYOUT.introOutro.introTitleCard).toBe(0)
     expect(DEFAULT_LAYOUT.introOutro.outroFade).toBe(0)
@@ -134,7 +134,7 @@ describe('归一化布局模型', () => {
     withEntry.texts.songTitle.entry.type = 'fade'
     expect(hasDynamicFx(withEntry)).toBe(true)
     const withPost = structuredClone(base)
-    withPost.canvasFx.vignette = 0.5
+    withPost.canvasFx = { effects: { g: { type: 'grayscale', strength: 0.5 } } }
     expect(hasDynamicFx(withPost)).toBe(true)
     // 静态外观项（遮罩/边框）不触发动态路径
     const withMask = structuredClone(base)
@@ -317,5 +317,51 @@ describe('归一化布局模型', () => {
     expect(s.y).toBe(0)
     expect(s.w).toBeGreaterThan(0)
     expect(s.h).toBeGreaterThan(0)
+  })
+})
+
+describe('migrateCanvasFx（1.2.0 特效列表化迁移）', () => {
+  it('旧档 5 数字字段 → 固定 id effects（值保留，0 亦保留）', () => {
+    const out = migrateCanvasFx({
+      vignette: 0.5,
+      grain: 0,
+      scanline: 0.2,
+      beatFlash: 1,
+      lightLeak: 0.3
+    })
+    expect(out.effects.vignette).toEqual({ type: 'vignette', strength: 0.5 })
+    expect(out.effects.grain).toEqual({ type: 'grain', strength: 0 })
+    expect(out.effects.scanline.strength).toBe(0.2)
+    expect(out.effects.beatFlash.strength).toBe(1)
+    expect(out.effects.grayscale).toBeUndefined()
+  })
+
+  it('新档 effects 对象 → 逐条归一化（未知 type 丢弃；强度 clamp）', () => {
+    const out = migrateCanvasFx({
+      effects: {
+        a: { type: 'grayscale', strength: 2.5 },
+        b: { type: 'beatScreenFlash', strength: -1 },
+        c: { type: 'vignette', strength: 0.4 },
+        bogus: { type: 'bogus', strength: 0.9 }
+      }
+    })
+    expect(Object.keys(out.effects)).toEqual(['a', 'b', 'c'])
+    expect(out.effects.a).toEqual({ type: 'grayscale', strength: 1 })
+    expect(out.effects.b).toEqual({ type: 'beatScreenFlash', strength: 0 })
+  })
+
+  it('空/损坏 → 默认 5 项 0；幂等', () => {
+    expect(migrateCanvasFx(null)).toEqual(defaultCanvasFxConfig())
+    expect(migrateCanvasFx(123)).toEqual(defaultCanvasFxConfig())
+    const once = migrateCanvasFx({ effects: { a: { type: 'grayscale', strength: 0.5 } } })
+    expect(migrateCanvasFx(once)).toEqual(once)
+  })
+
+  it('hasDynamicFx：任一特效强度>0 → 动态路径', () => {
+    const on = {
+      ...DEFAULT_LAYOUT,
+      canvasFx: { effects: { g: { type: 'grayscale', strength: 0.1 } } }
+    }
+    expect(hasDynamicFx(on)).toBe(true)
   })
 })

@@ -10,6 +10,7 @@ import { smoothBarsFx, type SmoothFxState } from '@shared/fx'
 import { AUDIO_DURATION_REJECT_SEC, audioDurationPolicy } from '@shared/audioGuard'
 import { placeholderBars } from '@shared/color'
 import { t } from '@shared/i18n'
+import { detectMusicStartSec } from '@shared/beatDetect'
 
 export type AudioStatus = 'empty' | 'loading' | 'ready' | 'error'
 
@@ -152,6 +153,8 @@ export interface PlaybackApi {
   play: () => void
   pause: () => void
   seek: (t: number) => void
+  /** 1.2.0 音乐起点检测：返回「前奏空白秒数」（无音频/全静音 → 0） */
+  detectMusicStart: () => number
 }
 
 /**
@@ -179,6 +182,9 @@ export function useAudioPlayback(
   const ctxRef = useRef<AudioContext | null>(null)
   const bufferRef = useRef<AudioBuffer | null>(null)
   const analyzerRef = useRef<SpectrumAnalyzer | null>(null)
+  /** 解码后的 mono PCM（1.2.0 音乐起点检测；运行时只读不复制） */
+  const monoRef = useRef<Float32Array | null>(null)
+  const monoSrRef = useRef(0)
   const sourceRef = useRef<AudioBufferSourceNode | null>(null)
   /** 预览增益节点：src → gain → destination（0 音量时 src 仍跑——频谱不动；close 时释放） */
   const gainRef = useRef<GainNode | null>(null)
@@ -448,6 +454,9 @@ export function useAudioPlayback(
         })
         analyzerRef.current = an
         setAnalyzer(an)
+        // 1.2.0 节拍起点检测原料：保留 mono + 采样率（诊断按钮用；不额外拷贝）
+        monoRef.current = mono
+        monoSrRef.current = sampleRate
         offsetRef.current = 0
         setDuration(decoded.duration)
         setStatus('ready')
@@ -593,6 +602,11 @@ export function useAudioPlayback(
     analyzer,
     play,
     pause,
-    seek
+    seek,
+    detectMusicStart: () => {
+      const m = monoRef.current
+      if (!m || monoSrRef.current <= 0) return 0
+      return detectMusicStartSec(m, monoSrRef.current)
+    }
   }
 }
