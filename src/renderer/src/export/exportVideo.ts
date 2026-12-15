@@ -9,10 +9,9 @@ import {
 } from '@shared/layout'
 import { beatTimeAt, hasTimeline, resolveLayoutAt } from '@shared/timeline'
 import { resolvedSnapshotKey } from '@shared/tlDiff'
-import { bandEnergiesAt, spectrumAt, type SpectrumAnalyzer } from '@shared/spectrum'
-import { beatEnvelopeCurve, beatPeriod, smoothBarsFx, type SmoothFxState } from '@shared/fx'
-import { drawCanvasFx } from '@shared/canvasfx'
-import { drawParticles, particlesAt } from '@shared/particles'
+import type { SpectrumAnalyzer } from '@shared/spectrum'
+import type { SmoothFxState } from '@shared/fx'
+import { frameBars, drawFrameOverlay } from '@shared/frameAudio'
 import type { ExportStageHandle } from '../components/ExportStageHost'
 import { t } from '@shared/i18n'
 
@@ -346,26 +345,7 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
   const dynamic = hasDynamicFx(layout) || hasCustomLayerOrder(layout) || tlActive
   const staticCanvas = dynamic ? null : stage.renderStatic()
   const fxState: SmoothFxState = { prev: null, peak: null }
-  const vizCfg = layout.visualizer
-  const cfxCfg = layout.canvasFx
-  // 1.2.0：特效列表（预先按 id 铺平；渲染顺序 = 插入序；全部 0 → 关闭整条管线）
-  const cfxFlat = Object.values(cfxCfg.effects ?? {}).reduce<Record<string, number>>((acc, e) => {
-    acc[e.type] = e.strength
-    return acc
-  }, {})
-  const fxStr = (type: string): number => cfxFlat[type] ?? 0
-  const cfxOn = Object.values(cfxCfg.effects ?? {}).some((e) => e.strength > 0)
-  const beatLead = layout.visualizer.beatLeadSec ?? 0
-  const cfxEnergy = (tt: number): ReturnType<typeof bandEnergiesAt> =>
-    bandEnergiesAt(analyzer!, tt, vizCfg.barCount, vizCfg.sensitivity)
-  const tOffset = vizCfg.offsetMs / 1000
-  // 频率范围以布局快照为准（分析器字段为共享可变对象：防止导出中途改滑块导致前后帧不一致）
-  if (analyzer) {
-    const half = Math.max(analyzer.sampleRate / 2, 1000)
-    const lo = Math.min(Math.max(vizCfg.freqMin, 1), half - 1)
-    analyzer.freqMin = lo
-    analyzer.freqMax = Math.min(half, Math.max(vizCfg.freqMax, lo + 1))
-  }
+  const beatsAt = (u: number): number => beatTimeAt(layout, u)
   const frameMs: number[] = []
   // ETA 持久显示（修复"预计还需"几乎看不到）：once 计算后持续使用——原实现每帧重置 message
   // 为 t('exporter.encoding')，ETA 只在 %15 帧拼入、下帧又被覆盖，15 帧中仅 1 帧可见
@@ -401,36 +381,10 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
       const f0 = performance.now()
       const tSec = i / fps // 画面时间轴（含 lead）
       const audioT = tSec - leadSec // 音频时间轴（频谱/踩点/呼吸的驱动时间）
-      if (analyzer) {
-        if (audioT < 0) {
-          // 前导段：无音频 → 静默柱（0）
-          const z = new Float32Array(vizCfg.barCount)
-          const smoothed = smoothBarsFx(fxState, z, vizCfg.attack, vizCfg.decay, vizCfg.peakFall)
-          stage.setBars(Array.from(smoothed))
-        } else {
-          const target = spectrumAt(
-            analyzer,
-            audioT + tOffset,
-            vizCfg.barCount,
-            null,
-            vizCfg.sensitivity
-          )
-          const smoothed = smoothBarsFx(
-            fxState,
-            target,
-            vizCfg.attack,
-            vizCfg.decay,
-            vizCfg.peakFall
-          )
-          stage.setBars(Array.from(smoothed))
-        }
-      }
-      stage.setFrame(tSec)
-      // 1.0.0 T7：时间轴逐帧解析（tSec = wall 总轴；片段按 wall 轴分割）并应用到导出场景。
-      // 差异门控：快照键不变（该帧布局与上一帧视觉等价）→ 跳过 React flushSync 重渲（与预览同策略）
+      // 切换片段可能重建图层，先提交布局再驱动新节点的频谱与动画。
       const tResolve0 = performance.now()
+      const resolved = tlActive ? resolveLayoutAt(layout, tSec) : layout
       if (tlActive) {
-        const resolved = resolveLayoutAt(layout, tSec)
         const key = resolvedSnapshotKey(resolved)
         if (key !== lastDlKey) {
           stage.setLayout(resolved)
@@ -438,6 +392,8 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
         }
       }
       resolveMs.push(performance.now() - tResolve0)
+      if (analyzer) stage.setBars(frameBars(analyzer, resolved.visualizer, audioT, fxState))
+      stage.setFrame(tSec)
       const tDraw0 = performance.now()
       if (dynamic) {
         // 全层逐帧渲染（含背景/主图/文本动效、片头片尾；同一 SceneLayers 绘制代码）
@@ -453,55 +409,7 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
         ctx.drawImage(viz, 0, 0)
       }
       const tFx0 = performance.now()
-      // 0.6.0 音乐响应：手动节拍源（beat 包络）→ 粒子爆发 + 踩点闪光（同函数）。
-      // 0.7.0 lead：驱动时间 = 音频轴（audioT + offset）；音乐未开始（audioT<0）→ 不叠加（纯黑前导）。
-      if (audioT >= 0) {
-        const period = beatPeriod(vizCfg.bpm, vizCfg.beatIntervalSec)
-        // 变 BPM：蓄积拍数（分段常量积分）→ 跨段变速/换节拍源时拍相位连续
-        const beatsAt = (u: number): number => beatTimeAt(layout, u)
-        // 1.2.0 节拍起点偏移：拍包络用 tb（跳过前奏空白）
-        const tb = Math.max(0, audioT + tOffset - (vizCfg.beatLeadSec ?? 0))
-        const env =
-          period != null
-            ? beatEnvelopeCurve(tb, period, 0.18, (u: number) => beatsAt(Math.max(0, u)))
-            : 0
-        const beatCfg = layout.beat
-        if (beatCfg.particleDensity > 0) {
-          drawParticles(
-            ctx,
-            particlesAt(
-              tb,
-              beatCfg.particlePreset,
-              beatCfg.particleDensity,
-              env * beatCfg.burst,
-              resolution.width,
-              resolution.height
-            )
-          )
-        }
-        // 全局后期（CanvasFX 管线）：预览 overlay 与导出同函数（核心约束 A）
-        if (cfxOn && analyzer) {
-          drawCanvasFx(
-            ctx,
-            {
-              t: audioT + tOffset,
-              vignette: fxStr('vignette'),
-              grain: fxStr('grain'),
-              scanline: fxStr('scanline'),
-              beatFlash: fxStr('beatFlash'),
-              lightLeak: fxStr('lightLeak'),
-              grayscale: fxStr('grayscale'),
-              beatScreenFlash: fxStr('beatScreenFlash'),
-              energy: cfxEnergy,
-              beatPeriodSec: period,
-              beatsAt,
-              beatLeadSec: beatLead
-            },
-            resolution.width,
-            resolution.height
-          )
-        }
-      }
+      drawFrameOverlay(ctx, resolved, analyzer, audioT, beatsAt)
       drawFxMs.push(performance.now() - tFx0)
       drawMs.push(performance.now() - tDraw0)
       // 1.0.0 T7b 背压①：编码器排队 ≤2（4K RGBA≈30MB/帧，防原始帧队列 OOM）

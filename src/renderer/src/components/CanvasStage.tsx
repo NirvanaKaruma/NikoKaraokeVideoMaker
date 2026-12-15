@@ -1,19 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Layer, Rect, Stage } from 'react-konva'
 import type Konva from 'konva'
-import {
-  BeatFxConfig,
-  CanvasFxConfig,
-  LOGICAL_HEIGHT,
-  LOGICAL_WIDTH,
-  NormRect,
-  ProjectLayout,
-  VisualizerConfig
-} from '@shared/layout'
-import { bandEnergiesAt, type SpectrumAnalyzer } from '@shared/spectrum'
-import { drawCanvasFx, type CanvasFxDrawOpts } from '@shared/canvasfx'
-import { beatEnvelope, beatPeriod } from '@shared/fx'
-import { drawParticles, particlesAt } from '@shared/particles'
+import { LOGICAL_HEIGHT, LOGICAL_WIDTH, NormRect, ProjectLayout } from '@shared/layout'
+import type { SpectrumAnalyzer } from '@shared/spectrum'
+import { drawFrameOverlay, hasFrameOverlay } from '@shared/frameAudio'
 import { SceneLayers, SelectableId } from './SceneLayers'
 import type { CanvasImageElement } from '../hooks/useProject'
 
@@ -21,11 +11,10 @@ import type { CanvasImageElement } from '../hooks/useProject'
 export type LayerFxRef = { current: ((t: number, audioT?: number) => void) | null }
 
 /** 全局后期叠加（0.5.0）：独立 2D canvas 置于 Konva 舞台之上，rAF 自绘（有动效才跑）；
- * 与导出 compose 共用 drawCanvasFx（核心约束 A）。 */
+ * 与导出 compose 共用 drawFrameOverlay（核心约束 A）。 */
 function CanvasFxOverlay({
-  canvasFx,
-  beat,
-  visualizer,
+  stageRef,
+  layout,
   analyzer,
   playTimeRef,
   leadSec,
@@ -34,9 +23,8 @@ function CanvasFxOverlay({
   offY,
   beatsAt
 }: {
-  canvasFx: CanvasFxConfig
-  beat: BeatFxConfig
-  visualizer: VisualizerConfig
+  stageRef: { current: Konva.Stage | null }
+  layout: ProjectLayout
   analyzer?: SpectrumAnalyzer | null
   playTimeRef?: { current: number }
   /** 前导秒（0.7.0）：前导期间不叠加粒子/后期（与导出同口径） */
@@ -48,93 +36,46 @@ function CanvasFxOverlay({
   offY: number
 }): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const lastSigRef = useRef<string>('')
-  const enabled =
-    Object.values(canvasFx.effects ?? {}).some((e) => e.strength > 0) || beat.particleDensity > 0
-
   useEffect(() => {
-    if (!enabled) return
+    const canvas = canvasRef.current
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !ctx) return
+    if (!hasFrameOverlay(layout)) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      return
+    }
+    // 灰调、胶片颗粒和漏光需要真实底色。直接在透明画布上混合会使灰调变成一整块灰色。
+    const needsScene = Object.values(layout.canvasFx.effects).some(
+      (fx) => fx.strength > 0 && ['grayscale', 'grain', 'lightLeak'].includes(fx.type)
+    )
+    const layers = needsScene ? [...(stageRef.current?.getLayers() ?? [])] : []
+    let lastT = NaN
+    const invalidate = (): void => {
+      lastT = NaN
+    }
+    for (const layer of layers) layer.on('draw', invalidate)
     let raf = 0
     const draw = (): void => {
       raf = requestAnimationFrame(draw)
-      // 空闲跳过：暂停/未加载且信号未变时整帧跳过（省全画布 clear+重绘）
-      const offset = visualizer.offsetMs / 1000
-      // 音频时间轴：playTimeRef 为总轴（含前导）；前导期间 < 0 → 不叠加（与导出一致）
-      const tAudio = (playTimeRef?.current ?? 0) - (leadSec ?? 0)
-      const t = Math.max(0, tAudio) + offset
-      // 1.2.0：特效列表序列化进 sig（增删/强度/类型变化都触发重绘）
-      const fxSig = Object.entries(canvasFx.effects ?? {})
-        .map(([id, e]) => id + ':' + e.type + ':' + e.strength)
-        .join(',')
-      const sig = [
-        tAudio.toFixed(3),
-        fxSig,
-        beat.pulse,
-        beat.burst,
-        beat.particlePreset,
-        beat.particleDensity,
-        visualizer.bpm,
-        visualizer.beatIntervalSec,
-        visualizer.beatLeadSec ?? 0,
-        analyzer ? 1 : 0
-      ].join('|')
-      if (sig === lastSigRef.current) return
-      lastSigRef.current = sig
-      const c = canvasRef.current
-      if (!c) return
-      const ctx = c.getContext('2d')
-      if (!ctx) return
-      ctx.clearRect(0, 0, c.width, c.height)
-      // 前导段：纯黑（舞台内 intro 黑幕）——粒子/后期全部跳过，防止把黑场打扫成"灰"
-      if (tAudio < 0) return
-      const period = beatPeriod(visualizer.bpm, visualizer.beatIntervalSec)
-      // 1.2.0 节拍起点偏移：拍包络用 tb（跳过前奏空白）；粒子/闪光同拍
-      const tb = Math.max(0, t - (visualizer.beatLeadSec ?? 0))
-      const env = period != null ? beatEnvelope(tb, period) : 0
-      // 粒子：beat 爆发 boost（音乐响应）
-      if (beat.particleDensity > 0) {
-        const particles = particlesAt(
-          tb,
-          beat.particlePreset,
-          beat.particleDensity,
-          env * beat.burst,
-          c.width,
-          c.height
-        )
-        drawParticles(ctx, particles)
+      const audioT = (playTimeRef?.current ?? 0) - (leadSec ?? 0)
+      if (lastT === audioT) return
+      lastT = audioT
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      if (audioT < 0) return
+      // 复用 Konva 刚画好的图层，暂停时也能响应拖动、素材加载、选中等不改变时间的操作。
+      for (const layer of layers) {
+        if (!layer.isVisible()) continue
+        const source = layer.getNativeCanvasElement()
+        if (source.width && source.height) ctx.drawImage(source, 0, 0, canvas.width, canvas.height)
       }
-      // 1.2.0：特效列表铺平（渲染顺序 = 插入序）
-      const cfxFlat = Object.values(canvasFx.effects ?? {}).reduce<Record<string, number>>(
-        (acc, e) => {
-          acc[e.type] = e.strength
-          return acc
-        },
-        {}
-      )
-      const fxStr = (type: string): number => cfxFlat[type] ?? 0
-      const feed: CanvasFxDrawOpts = {
-        t,
-        vignette: fxStr('vignette'),
-        grain: fxStr('grain'),
-        scanline: fxStr('scanline'),
-        beatFlash: fxStr('beatFlash'),
-        lightLeak: fxStr('lightLeak'),
-        grayscale: fxStr('grayscale'),
-        beatScreenFlash: fxStr('beatScreenFlash'),
-        energy: analyzer
-          ? (tt: number) =>
-              bandEnergiesAt(analyzer, tt + offset, visualizer.barCount, visualizer.sensitivity)
-          : undefined,
-        beatPeriodSec: period,
-        beatsAt,
-        beatLeadSec: visualizer.beatLeadSec ?? 0,
-        leakSprite: undefined
-      }
-      drawCanvasFx(ctx, feed, c.width, c.height)
+      drawFrameOverlay(ctx, layout, analyzer, audioT, beatsAt)
     }
-    raf = requestAnimationFrame(draw)
-    return () => cancelAnimationFrame(raf)
-  }, [enabled, canvasFx, beat, visualizer, analyzer, playTimeRef, leadSec, beatsAt])
+    draw()
+    return () => {
+      cancelAnimationFrame(raf)
+      for (const layer of layers) layer.off('draw', invalidate)
+    }
+  }, [stageRef, layout, analyzer, playTimeRef, leadSec, beatsAt])
 
   return (
     <canvas
@@ -228,6 +169,14 @@ export function CanvasStage(props: CanvasStageProps): React.JSX.Element {
     onStageReady?.(stageRef.current)
   }, [onStageReady])
 
+  // 暂停定位跨段时，seek 可能先于新图层挂载。提交后用当前时间同步一次。
+  useEffect(() => {
+    const time = playTimeRef?.current ?? 0
+    const audioT = Math.max(0, time - layout.audio.leadMs / 1000)
+    frameTRef?.current?.(audioT)
+    layerFxRef?.current?.(time, audioT)
+  }, [layout, playTimeRef, frameTRef, layerFxRef])
+
   const scale = Math.min(box.w / LOGICAL_WIDTH, box.h / LOGICAL_HEIGHT)
   const offX = (box.w - LOGICAL_WIDTH * scale) / 2
   const offY = (box.h - LOGICAL_HEIGHT * scale) / 2
@@ -235,9 +184,8 @@ export function CanvasStage(props: CanvasStageProps): React.JSX.Element {
   return (
     <div ref={containerRef} className="canvas-container">
       <CanvasFxOverlay
-        canvasFx={layout.canvasFx}
-        beat={layout.beat}
-        visualizer={layout.visualizer}
+        stageRef={stageRef}
+        layout={layout}
         analyzer={analyzer}
         playTimeRef={playTimeRef}
         leadSec={layout.audio.leadMs / 1000}

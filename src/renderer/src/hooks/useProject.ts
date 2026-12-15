@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AudioEngineConfig,
   BackgroundConfig,
@@ -17,9 +17,11 @@ import {
   TextLayerConfig,
   VisualizerConfig,
   defaultLayerOrder,
-  migrateCanvasFx
+  sceneOf
 } from '@shared/layout'
 import {
+  bindOverlayTracks,
+  overlayPathPrefix,
   clampSegmentBoundsToNeighbors,
   clampSegmentsToDuration,
   getByPath,
@@ -36,45 +38,22 @@ import {
 import type { ProjectFile } from '@shared/project'
 import { t } from '@shared/i18n'
 
-/** 图像源元素统一类型：解码后的 Image 或"超大图缩放后的 Canvas"（Konva 均可绘制） */
-export type CanvasImageElement = HTMLImageElement | HTMLCanvasElement
+import {
+  EMPTY_ASSETS,
+  historyEntry,
+  readSource,
+  releaseAssets,
+  restoreLayout,
+  sameSnapshot,
+  serializeProject,
+  snapshotOf,
+  type ProjectAssets
+} from './projectAssets'
+export type { CanvasImageElement, ProjectAssets } from './projectAssets'
 
 export const COVER_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp']
 /** 音频 + 可提取音轨的视频（预览解码由 Chromium 支持，导出由 ffmpeg 提取音轨） */
 export const AUDIO_EXTENSIONS = ['mp3', 'wav', 'flac', 'm4a', 'ogg', 'mp4', 'm4v', 'mov', 'webm']
-
-export interface ProjectAssets {
-  coverUrl: string | null
-  coverFile: File | null
-  /** 已解码的封面图像（HTMLImageElement；超大图则缩放为 HTMLCanvasElement；Konva 绘制用） */
-  coverElement: CanvasImageElement | null
-  /** 独立背景图（用户额外上传，替代封面做背景后处理） */
-  bgUrl: string | null
-  bgFile: File | null
-  bgElement: CanvasImageElement | null
-  audioUrl: string | null
-  audioFile: File | null
-  /** 附加图像层资产（0.8.0）：layerId → 图像（url/file/解码元素）；与 layout.overlayLayers 平行 */
-  overlayImages: Record<
-    string,
-    { url: string | null; file: File | null; element: CanvasImageElement | null }
-  >
-  /** 自定义字体文件（0.8.0，路径引用不入 JSON；null = 未选择） */
-  fontFile: File | null | undefined
-}
-
-const EMPTY_ASSETS: ProjectAssets = {
-  coverUrl: null,
-  coverFile: null,
-  coverElement: null,
-  bgUrl: null,
-  bgFile: null,
-  bgElement: null,
-  audioUrl: null,
-  audioFile: null,
-  overlayImages: {},
-  fontFile: null
-}
 
 /** 大图解码上限（长边像素）：超过则在解码后缩放一次——12MP 原图直接给 Konva
  * 会造成纹理上传/绘制卡顿（导入冻结）。3200px 覆盖 2K（2560）无缩放损失，
@@ -93,22 +72,6 @@ function capImage(img: HTMLImageElement): HTMLImageElement | HTMLCanvasElement {
   const ctx = c.getContext('2d')
   if (ctx) ctx.drawImage(img, 0, 0, c.width, c.height)
   return c
-}
-
-/** 统一快照：脏比较与保存点写入共用同一构建逻辑（防止字段漂移） */
-function snapshotOf(l: ProjectLayout, a: ProjectAssets): string {
-  return JSON.stringify({
-    layout: l,
-    hasCover: a.coverUrl != null,
-    hasBg: a.bgUrl != null,
-    hasAudio: a.audioUrl != null,
-    // 附加层图像存在性（按 id 稳定序列化——URL 是 objectURL 每次加载会变，只能比"有没有"）
-    hasFont: a.fontFile != null,
-    overlays: Object.keys(a.overlayImages ?? {})
-      .sort()
-      .map((id) => id + ':' + (a.overlayImages[id].element != null ? 1 : 0))
-      .join(',')
-  })
 }
 
 /**
@@ -217,32 +180,35 @@ export function useProject(): {
   applyProjectFile: (pf: ProjectFile) => Promise<string[]>
 } {
   const [layout, setLayout] = useState<ProjectLayout>(() => structuredClone(DEFAULT_LAYOUT))
-  const [assets, setAssets] = useState<ProjectAssets>(EMPTY_ASSETS)
+  const [assets, setAssetState] = useState<ProjectAssets>(EMPTY_ASSETS)
   const [fileError, setFileError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const layoutRef = useRef(layout)
   const assetsRef = useRef(assets)
+  const setAssets = useCallback((change: (prev: ProjectAssets) => ProjectAssets) => {
+    const next = change(assetsRef.current)
+    assetsRef.current = next
+    setAssetState(next)
+  }, [])
+  const sessionRef = useRef(0)
+  const openRequestRef = useRef(0)
+  const savingRef = useRef<Promise<boolean> | null>(null)
   /** 最近一次保存/打开的路径（1.0.0 自动保存：saveProjectSilent 静默写、无对话框） */
   const lastSavePathRef = useRef('')
-  const dirtyRef = useRef(false)
   /** 撤销/重做历史（布局快照 JSON 栈；用 ref + 版本号驱动按钮状态） */
-  const pastRef = useRef<string[]>([])
-  const futureRef = useRef<string[]>([])
+  const pastRef = useRef<ReturnType<typeof historyEntry>[]>([])
+  const futureRef = useRef<ReturnType<typeof historyEntry>[]>([])
   const [histLen, setHistLen] = useState({ past: 0, future: 0 })
   /** 最近一次保存/加载/新建时的快照（判断未保存修改） */
-  const [savedSnapshot, setSavedSnapshot] = useState<string>(() => snapshotOf(layout, EMPTY_ASSETS))
-
-  useEffect(() => {
-    layoutRef.current = layout
-    assetsRef.current = assets
-  }, [layout, assets])
-
-  /** 脏标记：渲染期派生（快照字符串对比，不产生级联渲染） */
-  const dirty = snapshotOf(layout, assets) !== savedSnapshot
-  // ref 同步（setSavedSnapshot 之外的单点——渲染期直接读 dirty 也行，但定时器在 effect 里读 ref 最稳）
-  useEffect(() => {
-    dirtyRef.current = dirty
-  }, [dirty])
+  const [savedSnapshot, setSavedState] = useState(() => snapshotOf(layout, EMPTY_ASSETS))
+  const savedRef = useRef(savedSnapshot)
+  const setSavedSnapshot = useCallback((snapshot: ReturnType<typeof snapshotOf>) => {
+    savedRef.current = snapshot
+    setSavedState(snapshot)
+  }, [])
+  const currentSnapshot = useMemo(() => snapshotOf(layout, assets), [layout, assets])
+  const dirty = !sameSnapshot(currentSnapshot, savedSnapshot)
+  useEffect(() => () => releaseAssets(assetsRef.current), [])
 
   // ── 1.0.0 T4：编辑上下文化。编辑目标（null=全局基线）→ 所有布局写入路由（继承式写时复制）──
   const [editSegId, setEditSegIdState] = useState<string | null>(null)
@@ -269,7 +235,9 @@ export function useProject(): {
     ? (layout.timeline?.segments ?? []).findIndex((s) => s.id === editSegId) + 1
     : 0
   const editSeg = editSegIndex > 0 ? (layout.timeline?.segments ?? [])[editSegIndex - 1] : null
-  const view: ProjectLayout = editSeg?.layout ?? layout
+  const view: ProjectLayout = editSeg?.layout
+    ? { ...editSeg.layout, timeline: layout.timeline }
+    : layout
 
   const bumpHistory = useCallback(() => {
     setHistLen({ past: pastRef.current.length, future: futureRef.current.length })
@@ -283,7 +251,7 @@ export function useProject(): {
 
   /** 提交前把当前布局压入撤销栈 */
   const pushHistory = useCallback(() => {
-    pastRef.current.push(JSON.stringify(layoutRef.current))
+    pastRef.current.push(historyEntry(layoutRef.current, assetsRef.current))
     if (pastRef.current.length > 100) pastRef.current.shift()
     futureRef.current = []
     bumpHistory()
@@ -299,12 +267,12 @@ export function useProject(): {
       const base = layoutRef.current
       const segId = editSegIdRef.current
       const seg = segId ? (base.timeline?.segments ?? []).find((s) => s.id === segId) : null
-      const viewBase = seg?.layout ?? base
+      const viewBase = seg?.layout ? { ...seg.layout, timeline: base.timeline } : base
       const next = fn(viewBase)
       // ── PR 式 auto-keyframe：可关键帧路径变更 → 写播放头处帧（自动开=首次即建帧；关=需已有轨道） ──
       const curT = kfCurTRef.current
       if (curT != null) {
-        const changedPath = firstChangedKeyframePath(base, next, collectKeyframePaths(viewBase))
+        const changedPath = firstChangedKeyframePath(viewBase, next, collectKeyframePaths(viewBase))
         if (changedPath != null && catalogEntry(changedPath)?.autoKf !== false) {
           const tracks = seg ? (seg.keyframes ?? []) : (base.timeline?.keyframes ?? [])
           const hasTrack = tracks.some((tr) => tr.path === changedPath && tr.frames.length > 0)
@@ -352,7 +320,7 @@ export function useProject(): {
         return
       }
       const segments = (base.timeline?.segments ?? []).map((s) =>
-        s.id === segId ? { ...s, layout: next } : s
+        s.id === segId ? { ...s, layout: sceneOf(next) } : s
       )
       applyLayout({ ...base, timeline: { ...base.timeline, segments } })
     },
@@ -482,16 +450,44 @@ export function useProject(): {
     [pushHistory, applyLayout]
   )
 
-  const loadCoverUrl = useCallback((url: string, file: File | null) => {
-    setAssets((prev) => {
-      if (prev.coverUrl) URL.revokeObjectURL(prev.coverUrl)
-      return { ...prev, coverUrl: url, coverFile: file, coverElement: null }
-    })
-    const img = new Image()
-    img.onload = () => setAssets((prev) => ({ ...prev, coverElement: capImage(img) }))
-    img.onerror = () => setFileError(t('project.coverLoadFail'))
-    img.src = url
-  }, [])
+  const loadCoverUrl = useCallback(
+    (url: string, file: File | null, name = file?.name ?? 'cover.png') => {
+      setAssets((prev) => {
+        if (prev.coverUrl?.startsWith('blob:')) URL.revokeObjectURL(prev.coverUrl)
+        return { ...prev, coverUrl: url, coverFile: file, coverName: name, coverElement: null }
+      })
+      const img = new Image()
+      img.onload = () => {
+        if (assetsRef.current.coverUrl === url)
+          setAssets((prev) => ({ ...prev, coverElement: capImage(img) }))
+      }
+      img.onerror = () => {
+        if (assetsRef.current.coverUrl === url) setFileError(t('project.coverLoadFail'))
+      }
+      img.src = url
+    },
+    [setAssets]
+  )
+
+  const loadBgUrl = useCallback(
+    (url: string | null, file: File | null, name = file?.name ?? 'background.png') => {
+      setAssets((prev) => {
+        if (prev.bgUrl?.startsWith('blob:')) URL.revokeObjectURL(prev.bgUrl)
+        return { ...prev, bgUrl: url, bgFile: file, bgName: name, bgElement: null }
+      })
+      if (!url) return
+      const img = new Image()
+      img.onload = () => {
+        if (assetsRef.current.bgUrl === url)
+          setAssets((prev) => ({ ...prev, bgElement: capImage(img) }))
+      }
+      img.onerror = () => {
+        if (assetsRef.current.bgUrl === url) setFileError(t('project.bgLoadFail'))
+      }
+      img.src = url
+    },
+    [setAssets]
+  )
 
   const setCoverFile = useCallback(
     (file: File | null) => {
@@ -517,44 +513,41 @@ export function useProject(): {
 
   // ── 0.8.0 附加图像层：资产（id 平行存放）与层 CRUD（z 序=数组序）──
 
-  const loadOverlayUrl = useCallback((id: string, url: string, file: File | null) => {
-    const iid = String(id)
-    setAssets((prev) => {
-      const old = prev.overlayImages?.[iid]
-      if (old?.url) URL.revokeObjectURL(old.url)
-      return {
-        ...prev,
-        overlayImages: { ...(prev.overlayImages ?? {}), [iid]: { url, file, element: null } }
+  const loadOverlayUrl = useCallback(
+    (id: string, url: string | null, file: File | null, name = file?.name ?? 'overlay.png') => {
+      setAssets((prev) => {
+        const old = prev.overlayImages[id]
+        if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
+        const overlayImages = { ...prev.overlayImages }
+        if (url) overlayImages[id] = { url, file, name, element: null }
+        else delete overlayImages[id]
+        return { ...prev, overlayImages }
+      })
+      if (!url) return
+      const img = new Image()
+      img.onload = () => {
+        const entry = assetsRef.current.overlayImages[id]
+        if (entry?.url === url)
+          setAssets((prev) => ({
+            ...prev,
+            overlayImages: { ...prev.overlayImages, [id]: { ...entry, element: capImage(img) } }
+          }))
       }
-    })
-    const img = new Image()
-    img.onload = () =>
-      setAssets((prev) => ({
-        ...prev,
-        overlayImages: {
-          ...(prev.overlayImages ?? {}),
-          [iid]: {
-            url,
-            file,
-            element: capImage(img)
-          }
-        }
-      }))
-    img.onerror = () => setFileError(t('project.overlayLoadFail'))
-    img.src = url
-  }, [])
+      img.onerror = () => {
+        if (assetsRef.current.overlayImages[id]?.url === url)
+          setFileError(t('project.overlayLoadFail'))
+      }
+      img.src = url
+    },
+    [setAssets]
+  )
 
   const setOverlayFile = useCallback(
     (id: string, file: File | null) => {
       const iid = String(id)
       if (!file) {
-        setAssets((prev) => {
-          const old = prev.overlayImages?.[iid]
-          if (old?.url) URL.revokeObjectURL(old.url)
-          const next = { ...(prev.overlayImages ?? {}) }
-          delete next[iid]
-          return { ...prev, overlayImages: next }
-        })
+        pushHistory()
+        loadOverlayUrl(id, null, null)
         return
       }
       const ext = (file.name.split('.').pop() ?? '').toLowerCase()
@@ -563,9 +556,10 @@ export function useProject(): {
         return
       }
       setFileError(null)
+      pushHistory()
       loadOverlayUrl(iid, URL.createObjectURL(file), file)
     },
-    [loadOverlayUrl]
+    [loadOverlayUrl, pushHistory]
   )
 
   const setOverlayFromUrl = useCallback(
@@ -627,7 +621,9 @@ export function useProject(): {
     if (!hasMat) return undefined
     return {
       ...cur.timeline,
-      segments: cur.timeline.segments.map((s) => (s.layout ? { ...s, layout: fn(s.layout) } : s))
+      segments: cur.timeline.segments.map((s) =>
+        s.layout ? { ...s, layout: sceneOf(fn({ ...s.layout, timeline: cur.timeline })) } : s
+      )
     }
   }
 
@@ -668,17 +664,19 @@ export function useProject(): {
         layers: l.layers ? l.layers.filter((x) => x.id !== 'overlay:' + id) : null
       })
       const next = strip(cur)
-      const tl = mirrorSegments(strip)
-      applyLayout(tl ? { ...next, timeline: tl } : next)
-      setAssets((prev) => {
-        const old = prev.overlayImages?.[id]
-        if (old?.url) URL.revokeObjectURL(old.url)
-        const n2 = { ...(prev.overlayImages ?? {}) }
-        delete n2[id]
-        return { ...prev, overlayImages: n2 }
+      const tl = mirrorSegments(strip) ?? cur.timeline
+      const keep = (tr: PropertyTrack): boolean => !tr.path.startsWith(overlayPathPrefix(id))
+      applyLayout({
+        ...next,
+        timeline: {
+          ...tl,
+          keyframes: tl.keyframes?.filter(keep),
+          segments: tl.segments.map((s) => ({ ...s, keyframes: (s.keyframes ?? []).filter(keep) }))
+        }
       })
+      loadOverlayUrl(id, null, null)
     },
-    [applyLayout, pushHistory]
+    [applyLayout, pushHistory, loadOverlayUrl]
   )
 
   const moveOverlayLayer = useCallback(
@@ -795,7 +793,7 @@ export function useProject(): {
   const updateLayerState = useCallback(
     (id: string, patch: Partial<Pick<LayerItem, 'hidden' | 'locked'>>) => {
       commit((cur) => {
-        const next = materializeLayers(cur)
+        const next = materializeLayers(cur).map((item) => ({ ...item }))
         const hit = next.find((x) => x.id === id)
         if (hit) {
           Object.assign(hit, patch)
@@ -812,7 +810,7 @@ export function useProject(): {
   const moveLayerState = useCallback(
     (id: string, dir: -1 | 1) => {
       commit((cur) => {
-        const arr = materializeLayers(cur)
+        const arr = [...materializeLayers(cur)]
         const i = arr.findIndex((x) => x.id === id)
         const j = i + dir
         if (i < 0 || j < 0 || j >= arr.length) return cur
@@ -839,7 +837,7 @@ export function useProject(): {
   /** 段视图：该段布局（null=继承）或全局基线（面板读取用） */
   const getSegmentLayoutView = useCallback((segId: string): ProjectLayout => {
     const seg = (layoutRef.current.timeline?.segments ?? []).find((s) => s.id === segId)
-    return seg?.layout ?? layoutRef.current
+    return seg?.layout ? { ...seg.layout, timeline: layoutRef.current.timeline } : layoutRef.current
   }, [])
 
   /** 段更新：写时复制——改为段视图 + patch，然后物化存回 seg.layout（其余段不受影响） */
@@ -848,9 +846,9 @@ export function useProject(): {
       pushHistory()
       const cur = layoutRef.current
       const segments = (cur.timeline?.segments ?? []).map((s) =>
-        s.id === segId ? { ...s, layout: { ...(s.layout ?? cur), ...patch } } : s
+        s.id === segId ? { ...s, layout: sceneOf({ ...(s.layout ?? cur), ...patch }) } : s
       )
-      applyLayout({ ...cur, timeline: { segments } })
+      applyLayout({ ...cur, timeline: { ...cur.timeline, segments } })
     },
     [applyLayout, pushHistory]
   )
@@ -864,7 +862,7 @@ export function useProject(): {
         ...(cur.timeline?.segments ?? []),
         { id, startSec, endSec, layout: null, keyframes: [] as PropertyTrack[] }
       ].sort((a, b) => a.startSec - b.startSec)
-      applyLayout({ ...cur, timeline: { segments } })
+      applyLayout({ ...cur, timeline: { ...cur.timeline, segments } })
       return id
     },
     [applyLayout, pushHistory]
@@ -876,7 +874,10 @@ export function useProject(): {
       const cur = layoutRef.current
       applyLayout({
         ...cur,
-        timeline: { segments: (cur.timeline?.segments ?? []).filter((s) => s.id !== segId) }
+        timeline: {
+          ...cur.timeline,
+          segments: (cur.timeline?.segments ?? []).filter((s) => s.id !== segId)
+        }
       })
     },
     [applyLayout, pushHistory]
@@ -893,18 +894,7 @@ export function useProject(): {
       // 纯函数（含无片段=整首切两段；连续多次分割无重叠——单测覆盖）
       const res = splitTimelineAt({ segments: cur.timeline?.segments ?? [] }, atSec, durationSec)
       if (!res.changed) return
-      // 段属性过渡（v4）：属于段落本身 → 分割时左半段保留 transitionIn、右半段保留 transitionOut
-      // （与「进入随左、离开随右」的自然直觉一致；新内边界默认硬切）
-      const origId = (cur.timeline?.segments ?? []).find(
-        (s) => atSec > s.startSec && atSec < s.endSec
-      )?.id
-      const segments = res.segments.map((s) =>
-        s.id === origId
-          ? { ...s, transitionOut: undefined }
-          : s.startSec >= atSec
-            ? { ...s, transitionIn: undefined }
-            : s
-      )
+      const segments = res.segments
       pushHistory()
       applyLayout({
         ...cur,
@@ -924,7 +914,7 @@ export function useProject(): {
       const segments = curSegs
         .map((s) => (s.id === segId ? { ...s, startSec: a, endSec: b } : s))
         .sort((x, y) => x.startSec - y.startSec)
-      applyLayout({ ...cur, timeline: { segments } })
+      applyLayout({ ...cur, timeline: { ...cur.timeline, segments } })
     },
     [applyLayout, pushHistory]
   )
@@ -964,7 +954,7 @@ export function useProject(): {
       const r = clampSegmentsToDuration({ segments: cur.timeline?.segments ?? [] }, durationSec)
       if (!r.changed) return
       pushHistory()
-      applyLayout({ ...cur, timeline: { segments: r.segments } })
+      applyLayout({ ...cur, timeline: { ...cur.timeline, segments: r.segments } })
     },
     [applyLayout, pushHistory]
   )
@@ -976,7 +966,7 @@ export function useProject(): {
       const cur = layoutRef.current
       applyLayout({
         ...cur,
-        timeline: { ...(cur.timeline ?? { segments: [] }), keyframes: tracks }
+        timeline: { ...cur.timeline, keyframes: bindOverlayTracks(tracks, cur) }
       })
     },
     [applyLayout, pushHistory]
@@ -1032,7 +1022,7 @@ export function useProject(): {
       pushHistory()
       const cur = layoutRef.current
       const segments = (cur.timeline?.segments ?? []).map((s) =>
-        s.id === segId ? { ...s, keyframes: tracks } : s
+        s.id === segId ? { ...s, keyframes: bindOverlayTracks(tracks, s.layout ?? cur) } : s
       )
       applyLayout({ ...cur, timeline: { ...cur.timeline, segments } })
     },
@@ -1046,10 +1036,11 @@ export function useProject(): {
       const cur = layoutRef.current
       const src = (cur.timeline?.segments ?? []).find((s) => s.id === segId)
       if (!src) return
-      const snapshot = src.layout ?? cur
+      const snapshot = sceneOf(src.layout ?? cur)
       applyLayout({
         ...cur,
         timeline: {
+          ...cur.timeline,
           segments: (cur.timeline?.segments ?? []).map((s) =>
             s.id === segId ? s : { ...s, layout: structuredClone(snapshot) }
           )
@@ -1059,338 +1050,230 @@ export function useProject(): {
     [applyLayout, pushHistory]
   )
 
-  const setAudioFile = useCallback((file: File | null) => {
-    if (!file) return
-    const ext = (file.name.split('.').pop() ?? '').toLowerCase()
-    if (!AUDIO_EXTENSIONS.includes(ext)) {
-      setFileError(t('project.audioType', { ext }))
-      return
-    }
-    setFileError(null)
-    setAssets((prev) => {
-      if (prev.audioUrl) URL.revokeObjectURL(prev.audioUrl)
-      return { ...prev, audioUrl: URL.createObjectURL(file), audioFile: file }
-    })
-  }, [])
+  const setAudioFile = useCallback(
+    (file: File | null) => {
+      if (!file) return
+      const ext = (file.name.split('.').pop() ?? '').toLowerCase()
+      if (!AUDIO_EXTENSIONS.includes(ext)) {
+        setFileError(t('project.audioType', { ext }))
+        return
+      }
+      setFileError(null)
+      setAssets((prev) => {
+        if (prev.audioUrl) URL.revokeObjectURL(prev.audioUrl)
+        return {
+          ...prev,
+          audioUrl: URL.createObjectURL(file),
+          audioFile: file,
+          audioSource: { name: file.name, path: window.api.getFilePath(file) }
+        }
+      })
+    },
+    [setAssets]
+  )
 
   /** 自定义字体（0.8.0）：ttf/otf；路径引用（注册由 useCustomFont 完成） */
-  const setFontFile = useCallback((file: File | null) => {
-    if (file) {
+  const setFontFile = useCallback(
+    (file: File | null) => {
       setFileError(null)
-      setAssets((prev) => ({ ...prev, fontFile: file }))
-      return
-    }
-    setAssets((prev) => ({ ...prev, fontFile: null }))
-  }, [])
-
-  /** 图片 → dataURL（优先原文件字节，无文件则从已解码元素转画布） */
-  const imageToDataUrl = useCallback(
-    async (file: File | null, el: CanvasImageElement | null): Promise<string | null> => {
-      if (file) {
-        const buf = await file.arrayBuffer()
-        const bytes = new Uint8Array(buf)
-        let bin = ''
-        for (let i = 0; i < bytes.length; i += 8192) {
-          bin += String.fromCharCode(...bytes.subarray(i, i + 8192))
-        }
-        return 'data:' + (file.type || 'image/png') + ';base64,' + btoa(bin)
-      }
-      if (el) {
-        const c = document.createElement('canvas')
-        c.width = (el as HTMLImageElement).naturalWidth || el.width
-        c.height = (el as HTMLImageElement).naturalHeight || el.height
-        const ctx = c.getContext('2d')
-        if (ctx) {
-          ctx.drawImage(el, 0, 0)
-          return c.toDataURL('image/png')
-        }
-      }
-      return null
+      setAssets((prev) => ({
+        ...prev,
+        fontFile: file,
+        fontSource: file ? { name: file.name, path: window.api.getFilePath(file) } : null
+      }))
     },
+    [setAssets]
+  )
+
+  const buildProjectFile = useCallback(
+    () => serializeProject(layoutRef.current, assetsRef.current),
     []
   )
 
-  const coverToDataUrl = useCallback(async (): Promise<string | null> => {
-    const a = assetsRef.current
-    return imageToDataUrl(a.coverFile, a.coverElement)
-  }, [imageToDataUrl])
-
-  const bgToDataUrl = useCallback(async (): Promise<string | null> => {
-    const a = assetsRef.current
-    return imageToDataUrl(a.bgFile, a.bgElement)
-  }, [imageToDataUrl])
-
-  /** 组装项目文件（封面/背景/附加层内嵌、音频只存路径） */
-  const buildProjectFile = useCallback(async (): Promise<ProjectFile> => {
-    const a = assetsRef.current
-    const audioPath = a.audioFile ? window.api.getFilePath(a.audioFile) : ''
-    // 附加层（0.8.0）：按布局层序导出（无图像的层跳过；字节随原文件或从已解码元素转画布）
-    const overlays: { layerId: string; name: string; dataUrl: string }[] = []
-    for (const o of layoutRef.current.overlayLayers ?? []) {
-      const ov = a.overlayImages?.[o.id]
-      if (!ov || (!ov.file && !ov.element)) continue
-      const dataUrl = await imageToDataUrl(ov.file, ov.element)
-      if (dataUrl) {
-        overlays.push({ layerId: o.id, name: ov.file?.name ?? 'overlay.png', dataUrl })
-      }
-    }
-    return {
-      version: 1,
-      app: 'NikoKaraokeVideoMaker',
-      savedAt: new Date().toISOString(),
-      layout: structuredClone(layoutRef.current),
-      cover:
-        a.coverUrl && a.coverFile
-          ? { name: a.coverFile.name, dataUrl: (await coverToDataUrl()) ?? '' }
-          : null,
-      backgroundImage:
-        a.bgUrl && a.bgFile ? { name: a.bgFile.name, dataUrl: (await bgToDataUrl()) ?? '' } : null,
-      audio: a.audioFile ? { name: a.audioFile.name, path: audioPath } : null,
-      font: a.fontFile ? { name: a.fontFile.name, path: window.api.getFilePath(a.fontFile) } : null,
-      overlays
-    }
-  }, [coverToDataUrl, bgToDataUrl, imageToDataUrl])
-
-  /** 应用项目文件：布局全量替换 + 封面内嵌恢复 + 音频按路径还原 */
-  const applyProjectFile = useCallback(
-    async (pf: ProjectFile): Promise<string[]> => {
-      const warnings: string[] = []
-      const base = structuredClone(DEFAULT_LAYOUT)
-      const incoming = pf.layout
-      const merged: ProjectLayout = {
-        ...base,
-        ...incoming,
-        background: { ...base.background, ...incoming.background },
-        mainImage: { ...base.mainImage, ...incoming.mainImage },
-        texts: {
-          songTitle: { ...base.texts.songTitle, ...incoming.texts.songTitle },
-          artist: { ...base.texts.artist, ...incoming.texts.artist },
-          // 1.1.1 自定义文本框：旧档无此字段 → 空；只取对象（防污染）
-          extraTexts: incoming.texts?.extraTexts ?? {}
-        },
-        visualizer: { ...base.visualizer, ...incoming.visualizer },
-        export: { ...base.export, ...incoming.export },
-        // 其余节（0.4–0.9 时代的存档缺少后来新增的节——如 editor/audio/beat/canvasFx/introOutro），
-        // 与默认值深合并：旧档缺字段回落默认、新档包含的全部保留
-        beat: { ...base.beat, ...incoming.beat },
-        // 1.2.0：特效列表化迁移（旧档 5 数字字段 → effects 对象；幂等）
-        canvasFx: migrateCanvasFx(incoming.canvasFx ?? base.canvasFx),
-        introOutro: { ...base.introOutro, ...incoming.introOutro },
-        audio: { ...base.audio, ...incoming.audio },
-        editor: { ...base.editor, ...incoming.editor },
-        overlayLayers: incoming.overlayLayers ?? [],
-        timeline: incoming.timeline ?? base.timeline
-      }
-      setLayout(merged)
-
-      if (pf.cover && pf.cover.dataUrl) {
-        loadCoverUrl(pf.cover.dataUrl, null)
-      } else {
-        setAssets((prev) => {
-          if (prev.coverUrl) URL.revokeObjectURL(prev.coverUrl)
-          return { ...prev, coverUrl: null, coverFile: null, coverElement: null }
-        })
-      }
-
-      // 恢复独立背景图（或清空回退到封面图）
-      if (pf.backgroundImage && pf.backgroundImage.dataUrl) {
-        const url = pf.backgroundImage.dataUrl
-        setAssets((prev) => {
-          if (prev.bgUrl) URL.revokeObjectURL(prev.bgUrl)
-          return { ...prev, bgUrl: url, bgFile: null, bgElement: null }
-        })
-        const img = new Image()
-        img.onload = () => setAssets((prev) => ({ ...prev, bgElement: capImage(img) }))
-        img.src = url
-      } else {
-        setAssets((prev) => {
-          if (prev.bgUrl) URL.revokeObjectURL(prev.bgUrl)
-          return { ...prev, bgUrl: null, bgFile: null, bgElement: null }
-        })
-      }
-
-      if (pf.audio && pf.audio.path) {
-        const res = await window.api.project.readFile(pf.audio.path)
-        if (res.ok && res.buffer) {
-          const ext = (pf.audio.name.split('.').pop() ?? 'bin').toLowerCase()
-          const mime =
-            ext === 'mp3'
-              ? 'audio/mpeg'
-              : ext === 'wav'
-                ? 'audio/wav'
-                : ext === 'flac'
-                  ? 'audio/flac'
-                  : ext === 'mp4'
-                    ? 'video/mp4'
-                    : 'application/octet-stream'
-          const f = new File([res.buffer], pf.audio.name, { type: mime })
-          setAssets((prev) => {
-            if (prev.audioUrl) URL.revokeObjectURL(prev.audioUrl)
-            return { ...prev, audioUrl: URL.createObjectURL(f), audioFile: f }
-          })
-        } else {
-          warnings.push(t('project.audioMissing', { path: pf.audio.path }))
-        }
-      } else if (pf.audio) {
-        warnings.push(t('project.audioNoPath'))
-      }
-
-      // 自定义字体（0.8.0）：路径引用——本机存在则重建 File（useCustomFont 自动注册），
-      // 缺失则回退默认字体并提示
-      if (pf.font?.path) {
-        const fres = await window.api.project.readFile(pf.font.path)
-        if (fres.ok && fres.buffer) {
-          const f = new File([fres.buffer], pf.font.name, { type: 'font/ttf' })
-          setAssets((prev) => ({ ...prev, fontFile: f }))
-        } else {
-          setAssets((prev) => ({ ...prev, fontFile: null }))
-          warnings.push(t('project.fontMissing', { path: pf.font.path }))
-        }
-      } else if (pf.font) {
-        setAssets((prev) => ({ ...prev, fontFile: null }))
-        warnings.push(t('project.fontNoPath'))
-      }
-
-      // 附加层（0.8.0）：按 layerId 内嵌恢复（层配置已在上面随 layout 全量还原；
-      // 无对应层（或不含图像）的条目跳过；dataURL 损坏 → 警告）
-      for (const ov of pf.overlays ?? []) {
-        if (!ov?.layerId || !ov.dataUrl) continue
-        if (!(layoutRef.current.overlayLayers ?? []).some((o) => o.id === ov.layerId)) continue
-        loadOverlayUrl(ov.layerId, ov.dataUrl, null)
-      }
-
+  const replaceProject = useCallback(
+    (next: ProjectLayout, initial: ProjectAssets, path: string) => {
+      sessionRef.current++
+      lastSavePathRef.current = path
+      pastRef.current = []
+      futureRef.current = []
+      bumpHistory()
+      setEditSegment(null)
+      kfCurTRef.current = null
+      releaseAssets(assetsRef.current)
+      setAssets(() => initial)
+      applyLayout(next)
       setFileError(null)
-      return warnings
+      setNotice(null)
     },
-    [loadCoverUrl, loadOverlayUrl]
+    [applyLayout, bumpHistory, setAssets, setEditSegment]
   )
 
-  /** 保存项目（对话框 + 原子写 + 通知） */
-  const saveProject = useCallback(async (): Promise<boolean> => {
-    try {
-      const pf = await buildProjectFile()
-      const res = await window.api.project.save(
-        JSON.stringify(pf, null, 2),
-        layoutRef.current.texts.songTitle.text || t('project.defaultName')
+  // 等待外部素材读完再整体切换。取消、损坏的文件和过期请求不能改变当前工程及写入路径。
+  const restoreProject = useCallback(
+    async (pf: ProjectFile, path: string, request: number) => {
+      const next = restoreLayout(pf.layout)
+      const warnings: string[] = []
+      const audioFile = await readSource(pf.audio, 'audio', warnings)
+      const fontFile = await readSource(pf.font, 'font', warnings)
+      if (request !== openRequestRef.current) return warnings
+      replaceProject(
+        next,
+        {
+          ...EMPTY_ASSETS,
+          audioFile,
+          fontFile,
+          audioUrl: audioFile ? URL.createObjectURL(audioFile) : null,
+          audioSource: pf.audio ?? null,
+          fontSource: pf.font ?? null
+        },
+        path
       )
-      if (res.canceled) return false
-      if (res.ok) {
-        lastSavePathRef.current = res.path ?? ''
-        setNotice(t('project.saved', { path: res.path ?? '' }))
-        // 更新已保存快照（脏标记复位）
-        const a = assetsRef.current
-        setSavedSnapshot(snapshotOf(layoutRef.current, a))
-        return true
+      if (pf.cover?.dataUrl) loadCoverUrl(pf.cover.dataUrl, null, pf.cover.name)
+      if (pf.backgroundImage?.dataUrl)
+        loadBgUrl(pf.backgroundImage.dataUrl, null, pf.backgroundImage.name)
+      for (const ov of pf.overlays ?? []) {
+        if (ov?.dataUrl && next.overlayLayers.some((o) => o.id === ov.layerId))
+          loadOverlayUrl(ov.layerId, ov.dataUrl, null, ov.name)
       }
-      setNotice(t('project.saveFailed'))
-      return false
-    } catch (e) {
-      setFileError(t('project.saveError', { err: String(e) }))
-      return false
-    }
-  }, [buildProjectFile])
+      setSavedSnapshot(snapshotOf(next, assetsRef.current))
+      return warnings
+    },
+    [loadBgUrl, loadCoverUrl, loadOverlayUrl, replaceProject, setSavedSnapshot]
+  )
 
-  /**
-   * 1.0.0 自动保存：静默写上次保存路径（首次还需对话框 → saveProject 返回 false 提示用户先手动保存）；
-   * dirty 才写；写成功更新快照 + 无声通知（记录到 notice 不打扰——仅状态行）。
-   */
-  const saveProjectSilent = useCallback(async (): Promise<boolean> => {
-    const path = lastSavePathRef.current
-    if (!path) return false
-    if (!dirtyRef.current) return true
-    try {
-      const pf = await buildProjectFile()
-      const res = await window.api.project.saveTo(JSON.stringify(pf, null, 2), path)
-      if (!res.ok) return false
-      const a = assetsRef.current
-      setSavedSnapshot(snapshotOf(layoutRef.current, a))
-      return true
-    } catch {
-      return false
-    }
-  }, [buildProjectFile])
+  const applyProjectFile = useCallback(
+    (pf: ProjectFile) => restoreProject(pf, '', ++openRequestRef.current),
+    [restoreProject]
+  )
 
-  /** 打开项目（对话框 + 解析 + 应用 + 通知） */
-  const loadProject = useCallback(async (): Promise<void> => {
+  // 自动保存和手动保存共用一个写入队列；保存点必须对应真正写入的快照。
+  const save = useCallback(
+    async (silent: boolean): Promise<boolean> => {
+      const session = sessionRef.current
+      while (savingRef.current) {
+        if (silent) return false
+        await savingRef.current
+        if (session !== sessionRef.current) return false
+      }
+      const path = lastSavePathRef.current
+      if (silent && !path) return false
+      const write = async (): Promise<boolean> => {
+        try {
+          const doc = layoutRef.current
+          const sources = assetsRef.current
+          const snapshot = snapshotOf(doc, sources)
+          if (silent && sameSnapshot(snapshot, savedRef.current)) return true
+          const json = JSON.stringify(await serializeProject(doc, sources), null, 2)
+          if (session !== sessionRef.current) return false
+          const res = silent
+            ? await window.api.project.saveTo(json, path)
+            : await window.api.project.save(
+                json,
+                doc.texts.songTitle.text || t('project.defaultName')
+              )
+          if (session !== sessionRef.current || res.canceled) return false
+          if (!res.ok) {
+            if (!silent) setNotice(t('project.saveFailed'))
+            return false
+          }
+          lastSavePathRef.current = res.path ?? path
+          setSavedSnapshot(snapshot)
+          if (!silent) setNotice(t('project.saved', { path: res.path ?? '' }))
+          return true
+        } catch (e) {
+          if (!silent && session === sessionRef.current)
+            setFileError(t('project.saveError', { err: String(e) }))
+          return false
+        }
+      }
+      savingRef.current = write()
+      try {
+        return await savingRef.current
+      } finally {
+        savingRef.current = null
+      }
+    },
+    [setSavedSnapshot]
+  )
+  const saveProject = useCallback(() => save(false), [save])
+  const saveProjectSilent = useCallback(() => save(true), [save])
+
+  const loadProject = useCallback(async () => {
+    const request = ++openRequestRef.current
     try {
       const res = await window.api.project.load()
-      if (res.canceled) return
+      if (request !== openRequestRef.current || res.canceled) return
       if (!res.ok || !res.json) {
         setFileError(t('project.openFailed', { err: res.error ?? '未知错误' }))
         return
       }
-      // 1.0.0 自动保存：记下打开路径（saveProjectSilent 静默写回）
-      lastSavePathRef.current = res.path ?? ''
       const pf = JSON.parse(res.json) as ProjectFile
       if (!pf || pf.version !== 1 || !pf.layout) {
         setFileError(t('project.badFormat'))
         return
       }
-      const warnings = await applyProjectFile(pf)
-      // 加载视为新的保存点：清空历史与脏标记
-      pastRef.current = []
-      futureRef.current = []
-      bumpHistory()
-      setSavedSnapshot(snapshotOf(layoutRef.current, assetsRef.current))
-      if (warnings.length > 0) {
-        setNotice(warnings.join('；'))
-      } else {
-        setNotice(t('project.opened'))
-      }
+      const warnings = await restoreProject(pf, res.path ?? '', request)
+      if (request === openRequestRef.current)
+        setNotice(warnings.length ? warnings.join('；') : t('project.opened'))
     } catch (e) {
-      setFileError(t('project.openFailed', { err: String(e) }))
+      if (request === openRequestRef.current)
+        setFileError(t('project.openFailed', { err: String(e) }))
     }
-  }, [applyProjectFile, bumpHistory])
+  }, [restoreProject])
 
-  /** 撤销：回退到上一个布局快照 */
-  const undo = useCallback(() => {
-    const past = pastRef.current
-    if (past.length === 0) return
-    const prev = past.pop() as string
-    futureRef.current.push(JSON.stringify(layoutRef.current))
-    try {
-      applyLayout(JSON.parse(prev) as ProjectLayout)
-    } catch {
-      /* 快照损坏则忽略 */
-    }
-    bumpHistory()
-  }, [applyLayout, bumpHistory])
-
-  /** 重做 */
-  const redo = useCallback(() => {
-    const future = futureRef.current
-    if (future.length === 0) return
-    const next = future.pop() as string
-    pastRef.current.push(JSON.stringify(layoutRef.current))
-    try {
-      applyLayout(JSON.parse(next) as ProjectLayout)
-    } catch {
-      /* 快照损坏则忽略 */
-    }
-    bumpHistory()
-  }, [applyLayout, bumpHistory])
-
+  const stepHistory = useCallback(
+    (back: boolean) => {
+      const from = back ? pastRef.current : futureRef.current
+      const to = back ? futureRef.current : pastRef.current
+      const target = from.pop()
+      if (!target) return
+      const a = assetsRef.current
+      to.push(historyEntry(layoutRef.current, a))
+      const next = JSON.parse(target.json) as ProjectLayout
+      applyLayout(next)
+      if (
+        editSegIdRef.current &&
+        !next.timeline.segments.some((s) => s.id === editSegIdRef.current)
+      )
+        setEditSegment(null)
+      const bg = target.bg
+      if ((bg?.file ?? bg?.url ?? null) !== (a.bgFile ?? a.bgUrl)) {
+        loadBgUrl(
+          bg?.file ? URL.createObjectURL(bg.file) : (bg?.url ?? null),
+          bg?.file ?? null,
+          bg?.name
+        )
+      }
+      for (const id of new Set([
+        ...Object.keys(a.overlayImages),
+        ...Object.keys(target.overlays)
+      ])) {
+        const old = a.overlayImages[id]
+        const source = target.overlays[id]
+        if ((old?.file ?? old?.url) === (source?.file ?? source?.url)) continue
+        loadOverlayUrl(
+          id,
+          source?.file ? URL.createObjectURL(source.file) : (source?.url ?? null),
+          source?.file ?? null,
+          source?.name
+        )
+      }
+      bumpHistory()
+    },
+    [applyLayout, bumpHistory, setEditSegment, loadOverlayUrl, loadBgUrl]
+  )
+  const undo = useCallback(() => stepHistory(true), [stepHistory])
+  const redo = useCallback(() => stepHistory(false), [stepHistory])
   const canUndo = histLen.past > 0
   const canRedo = histLen.future > 0
 
-  /** 新建项目：恢复默认布局并清空素材（释放对象 URL） */
   const resetProject = useCallback(() => {
+    openRequestRef.current++
     const next = structuredClone(DEFAULT_LAYOUT)
-    applyLayout(next)
-    pastRef.current = []
-    futureRef.current = []
-    bumpHistory()
+    replaceProject(next, EMPTY_ASSETS, '')
     setSavedSnapshot(snapshotOf(next, EMPTY_ASSETS))
-    setAssets((prev) => {
-      if (prev.coverUrl) URL.revokeObjectURL(prev.coverUrl)
-      if (prev.audioUrl) URL.revokeObjectURL(prev.audioUrl)
-      return EMPTY_ASSETS
-    })
-    setFileError(null)
-    setNotice(null)
-  }, [applyLayout, bumpHistory])
+  }, [replaceProject, setSavedSnapshot])
 
-  /** 上传独立背景图（自动把背景来源切到 custom；布局变化进历史栈可撤销） */
   const setBgFile = useCallback(
     (file: File | null) => {
       if (!file) return
@@ -1400,29 +1283,15 @@ export function useProject(): {
         return
       }
       setFileError(null)
-      const url = URL.createObjectURL(file)
-      setAssets((prev) => {
-        if (prev.bgUrl) URL.revokeObjectURL(prev.bgUrl)
-        return { ...prev, bgUrl: url, bgFile: file, bgElement: null }
-      })
-      const img = new Image()
-      img.onload = () => setAssets((prev) => ({ ...prev, bgElement: capImage(img) }))
-      img.onerror = () => setFileError(t('project.bgLoadFail'))
-      img.src = url
-      // 来源切换进历史栈（可 Ctrl+Z 撤销回默认封面图行为）
       commit((l) => ({ ...l, background: { ...l.background, imageSource: 'custom' } }))
+      loadBgUrl(URL.createObjectURL(file), file)
     },
-    [commit]
+    [commit, loadBgUrl]
   )
-
-  /** 清除独立背景图：回退到默认行为（用封面图） */
   const clearBgImage = useCallback(() => {
-    setAssets((prev) => {
-      if (prev.bgUrl) URL.revokeObjectURL(prev.bgUrl)
-      return { ...prev, bgUrl: null, bgFile: null, bgElement: null }
-    })
     commit((l) => ({ ...l, background: { ...l.background, imageSource: 'cover' } }))
-  }, [commit])
+    loadBgUrl(null, null)
+  }, [commit, loadBgUrl])
 
   return {
     layout,

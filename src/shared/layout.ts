@@ -382,7 +382,8 @@ export function videoBitrateKbpsFor(
   return EXPORT_BITRATE_KBPS[resolutionId] ?? 10000
 }
 
-export interface ProjectLayout {
+/** 片段只保存场景属性，避免每段携带修改时的整棵时间轴。 */
+export interface SceneLayout {
   version: 1
   canvas: CanvasSize
   background: BackgroundConfig
@@ -409,9 +410,17 @@ export interface ProjectLayout {
   layers: LayerItem[] | null
   /** 0.9.0 编辑器选项 */
   editor: EditorConfig
-  /** 1.0.0 时间轴与多场景（片段 + 片段内关键帧；默认空） */
-  timeline: TimelineDocument
   export: ExportConfig
+}
+
+export interface ProjectLayout extends SceneLayout {
+  timeline: TimelineDocument
+}
+
+export function sceneOf(layout: SceneLayout): SceneLayout {
+  const scene: SceneLayout & { timeline?: TimelineDocument } = { ...layout }
+  delete scene.timeline
+  return scene
 }
 
 export const LOGICAL_WIDTH = 1920

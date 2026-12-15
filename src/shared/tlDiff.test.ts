@@ -33,10 +33,10 @@ describe('resolvedSnapshotKey（T6 差异门控）', () => {
     expect(resolvedSnapshotKey(a)).not.toBe(resolvedSnapshotKey(b))
   })
 
-  it('非目录叶（如纯文本）不参与键——由布局对象身份变化兜底（App 缓存层）', () => {
+  it('切换到文本内容不同的场景时刷新画布', () => {
     const a = withSeg(structuredClone(DEFAULT_LAYOUT))
     const b = withSeg(structuredClone(DEFAULT_LAYOUT))
     setByPath(b as unknown as Record<string, unknown>, 'texts.songTitle.text', '新歌名')
-    expect(typeof resolvedSnapshotKey(a)).toBe('string')
+    expect(resolvedSnapshotKey(a)).not.toBe(resolvedSnapshotKey(b))
   })
 })

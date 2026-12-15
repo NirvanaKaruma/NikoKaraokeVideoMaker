@@ -4,10 +4,10 @@
  * 路径全部对应 ProjectLayout 真实字段（单测用 DEFAULT_LAYOUT 逐一校验存在性+类型）。
  */
 import { DEFAULT_LAYOUT, type ProjectLayout } from './layout'
-import { getByPath } from './timeline'
+import { getByPath, overlayPathPrefix } from './timeline'
 
 export interface KeyframeCatalogEntry {
-  /** 点路径，如 'texts.songTitle.style.fontSize'（overlay 动态条目：'overlayLayers.<i>.rect.x'） */
+  /** 点路径，如 'texts.songTitle.style.fontSize'（overlay 动态条目：'overlayLayers.@<id>.rect.x'） */
   path: string
   /** i18n label key（zh-cn 先行；en/jp 回退） */
   labelKey: string
@@ -18,7 +18,7 @@ export interface KeyframeCatalogEntry {
   step: number
   /** 显示缩放：UI 显示值 = 实际值 × displayScale（如 fontSize 0.095 → 9.5） */
   displayScale?: number
-  /** 动态条目（附加图层按索引生成）：标签 = 「图层 {idx+1} · 字段」 */
+  /** 动态条目（附加图层按稳定 id 生成）：标签 = 「图层 {idx+1} · 字段」 */
   dynamic?: boolean
   idx?: number
   /** 选项类条目（kind='choice'，如粒子预设）：下拉选项与标签 */
@@ -135,13 +135,16 @@ export function catalogDiagnostics(): {
 }
 
 /**
- * 收集当前视图全部可关键帧路径（静态目录 + 附加图层动态索引路径）。
+ * 收集当前视图全部可关键帧路径（静态目录 + 附加图层和后期特效）。
  * PR 式面板 auto-keyframe 路由用：commit 差异在这些路径上比对，决定"写帧"还是"写基准"。
  */
 export function collectKeyframePaths(view: ProjectLayout): string[] {
   const paths = KEYFRAME_CATALOG.map((c) => c.path)
-  for (let i = 0; i < (view.overlayLayers ?? []).length; i++) {
-    const b = 'overlayLayers.' + i + '.'
+  for (const id of Object.keys(view.canvasFx?.effects ?? {})) {
+    paths.push('canvasFx.effects.' + id + '.strength')
+  }
+  for (const layer of view.overlayLayers ?? []) {
+    const b = overlayPathPrefix(layer.id)
     paths.push(
       b + 'rect.x',
       b + 'rect.y',

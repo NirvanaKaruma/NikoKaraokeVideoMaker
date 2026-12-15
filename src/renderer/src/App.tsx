@@ -4,9 +4,16 @@ import {
   SUBTITLE_ZONE_Y,
   defaultCanvasFxConfig,
   defaultLayerOrder,
+  sceneOf,
   type ProjectLayout
 } from '@shared/layout'
-import { beatTimeAt, resolveLayoutAt, segmentOverlaps, setByPath } from '@shared/timeline'
+import {
+  beatTimeAt,
+  getByPath,
+  resolveLayoutAt,
+  segmentOverlaps,
+  setByPath
+} from '@shared/timeline'
 import { resolvedSnapshotKey } from '@shared/tlDiff'
 import { useLocale } from './hooks/useLocale'
 import { useEditableLayout } from './hooks/useEditableLayout'
@@ -29,8 +36,21 @@ import type { SelectableId } from './components/SceneLayers'
 import { HelpDialog } from './components/HelpDialog'
 import { TimelineBar } from './components/TimelineBar'
 
-/** 1.0.0 T6：时间轴解析缓存（键 = 可动画叶值+片段结构；参见 tlDiff） */
-const TL_RESOLVE_CACHE = new WeakMap<ProjectLayout, { key: string; value: ProjectLayout }>()
+/** 同一播放时刻，预览频谱和画布使用同一份解析结果。 */
+function previewResolver(layout: ProjectLayout): (time: number) => ProjectLayout {
+  let lastTime = NaN
+  let lastKey = ''
+  let lastLayout = layout
+  return (time) => {
+    if (lastTime === time) return lastLayout
+    const resolved = resolveLayoutAt(layout, time)
+    const key = resolved === layout ? '' : resolvedSnapshotKey(resolved)
+    if (lastKey !== key) lastLayout = resolved
+    lastKey = key
+    lastTime = time
+    return lastLayout
+  }
+}
 
 const IS_VISUAL_SMOKE = new URLSearchParams(window.location.search).has('smokeVisual')
 const IS_SMOKE_EXPORT = new URLSearchParams(window.location.search).has('smokeExport')
@@ -51,23 +71,18 @@ interface VisualCheckReport {
   checks: VisualCheckItem[]
 }
 
-/** 无头自测用 sleep：MessageChannel 版（隐藏窗口 setTimeout 会被 Chromium 节流到分钟级） */
+/** 主窗口已关闭 backgroundThrottling。等待时让出线程给解码和绘制，避免循环创建 MessageChannel。 */
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const mc = new MessageChannel()
-    const start = performance.now()
-    const tick = (): void => {
-      if (performance.now() - start >= ms) {
-        resolve()
-        return
-      }
-      const next = new MessageChannel()
-      next.port1.onmessage = () => tick()
-      next.port2.postMessage(0)
-    }
-    mc.port1.onmessage = () => tick()
-    mc.port2.postMessage(0)
-  })
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function waitForSmokeState(ready: () => boolean, timeout = 5000): Promise<boolean> {
+  const deadline = performance.now() + timeout
+  while (!ready()) {
+    if (performance.now() > deadline) return false
+    await sleep(30)
+  }
+  return true
 }
 
 function stageGeometry(stage: Konva.Stage): {
@@ -550,31 +565,36 @@ async function runAudioSmoke(
   await sleep(250)
 
   // 播放中折线动态（0.4.0 回归）：wave 播放中 p1/p2 两时刻可视化区应随频谱变化。
-  // 等待 currentTime 前进（AudioContext resume 慢则频谱未动）确保采样点在音频播发中。
+  // 只从一次连续播放的折线更新事件取样。短音频的帧可能在两次定时轮询之间出现。
   project.updateVisualizer({ style: 'wave' })
-  await sleep(300)
   pbRef.current.seek(0.2)
-  pbRef.current.play()
-  const wBoot = Date.now()
-  while (pbRef.current.currentTime < 0.35 && Date.now() - wBoot < 3000) {
-    await sleep(120)
-    if (!pbRef.current.isPlaying && pbRef.current.currentTime < 0.1) {
-      pbRef.current.seek(0.2)
-      pbRef.current.play()
+  await waitForSmokeState(
+    () => pbRef.current.currentTime === 0.2 && Math.abs(linePeakColumn() - 61) <= 6
+  )
+  const line = stage.findOne('.viz-line')
+  const samples: { peak: number; pixels: Uint8ClampedArray }[] = []
+  const sampleLine = (): void => {
+    if (samples.length === 2) return
+    const peak = linePeakColumn()
+    const target = samples.length === 0 ? 61 : 84
+    if (Math.abs(peak - target) <= 6) {
+      samples.push({ peak, pixels: captureRegion(stage, vizX0, vizY0, vizX1, vizY1) })
     }
   }
-  const capW1 = captureRegion(stage, vizX0, vizY0, vizX1, vizY1)
-  // 等待跨过 440→1200Hz 段切换点（音频前 1/2=440Hz 稳态段在 0.2–0.35s 波形几乎不变，
-  // 需采样到 1.0s 之后的 1200Hz 段才能证明"波形随时间更新"）
-  await sleep(1000)
-  const capW2 = captureRegion(stage, vizX0, vizY0, vizX1, vizY1)
-  pbRef.current.pause()
-  const diffW = countDiffPixels(capW1, capW2)
-  // （机器级原生服务停顿会让两时刻点位几乎重合——阈值 100 已被实测打到 95，放宽到 70 保留卡死检测）
+  line?.on('pointsChange', sampleLine)
+  try {
+    pbRef.current.play()
+    await waitForSmokeState(() => samples.length === 2 || pbRef.current.currentTime >= 2, 20000)
+  } finally {
+    line?.off('pointsChange', sampleLine)
+    pbRef.current.pause()
+  }
+  const diffW = samples.length === 2 ? countDiffPixels(samples[0].pixels, samples[1].pixels) : 0
+  const waveInfo = `wave 峰值 #${samples[0]?.peak ?? '-'} → #${samples[1]?.peak ?? '-'}，差异像素 ${diffW}`
   if (diffW > 70) {
-    pass('播放中折线更新', 'wave 两时刻差异像素 ' + diffW)
+    pass('播放中折线更新', waveInfo)
   } else {
-    fail('播放中折线更新', '两时刻像素差异=' + diffW + '（>70 预期）')
+    fail('播放中折线更新', waveInfo + '（预期 440Hz → 1200Hz，差异 >70）')
   }
   project.updateVisualizer({ style: 'bars' })
   await sleep(250)
@@ -584,7 +604,7 @@ async function runAudioSmoke(
   // 视觉上"只有细波在流动、频谱本体不动"。从节点 points() 直接读包络峰值柱位验证。
   project.updateVisualizer({ style: 'flow' })
   await sleep(300)
-  const flowPeakColumn = (): number => {
+  function linePeakColumn(): number {
     const nodes = stage.find('.viz-line')
     if (!nodes.length) return -1
     const pts = (nodes[0] as Konva.Line).points()
@@ -609,7 +629,7 @@ async function runAudioSmoke(
   const fA0 = Date.now()
   while (Date.now() - fA0 < 6000 && flowPeakA < 0) {
     await sleep(150)
-    const p = flowPeakColumn()
+    const p = linePeakColumn()
     if (p >= 55 && p <= 67) flowPeakA = p
   }
   let flowPeakB = -1
@@ -618,7 +638,7 @@ async function runAudioSmoke(
   const fB0 = Date.now()
   while (Date.now() - fB0 < 30000) {
     await sleep(250)
-    flowPeakB = flowPeakColumn()
+    flowPeakB = linePeakColumn()
     if (flowPeakB > flowPeakA + 3) {
       flowPeakBSeen = flowPeakB
       break
@@ -636,7 +656,7 @@ async function runAudioSmoke(
   // 若 pause-seek 也画不出 #84 → 绘制/读取链路问题；否则=播放时钟未推进（环境 resume 卡滞）。
   pbRef.current.seek(1.45)
   await sleep(400)
-  const diagPeak = flowPeakColumn()
+  const diagPeak = linePeakColumn()
   const diagTime = pbRef.current.currentTime
   const flowLines = stage.find('.viz-line').length
   if (flowPeakA >= 0 && flowPeakBSeen > flowPeakA + 3) {
@@ -738,6 +758,32 @@ async function runAudioSmoke(
     pass('Ken Burns 生效', '背景区两时刻差异像素 ' + kbDiff)
   } else {
     fail('Ken Burns 生效', '背景区两时刻差异 ' + kbDiff + '（>80 预期）')
+  }
+
+  // 在实际预览后期画布上检查混合效果，纯色灰块不应通过。
+  const previewFx = document.querySelector<HTMLCanvasElement>('canvas.fx-overlay')?.getContext('2d')
+  // 后台窗口会推迟 React 提交，按实际画布透明度等到启用或清空完成。
+  const waitForAlpha = (alpha: number): Promise<boolean> =>
+    waitForSmokeState(() => previewFx?.getImageData(10, 10, 1, 1).data[3] === alpha)
+  project.updateCanvasFx({ effects: { 'fx-grayscale': { type: 'grayscale', strength: 1 } } })
+  await waitForAlpha(255)
+  const grey = previewFx?.getImageData(10, 10, 1, 1).data
+  const white = previewFx?.getImageData(441, 518, 1, 1).data
+  project.updateCanvasFx({ effects: defaultCanvasFxConfig().effects })
+  const cleared = await waitForAlpha(0)
+  if (
+    grey &&
+    white &&
+    grey[3] === 255 &&
+    Math.abs(grey[0] - grey[1]) <= 2 &&
+    Math.abs(grey[1] - grey[2]) <= 2 &&
+    white[0] > 200 &&
+    white[0] - grey[0] > 50 &&
+    cleared
+  ) {
+    pass('灰调预览及关闭', `背景灰度 ${grey[0]}，主图灰度 ${white[0]}，已清空`)
+  } else {
+    fail('灰调预览及关闭', `背景 ${grey}，主图 ${white}，清空=${cleared}`)
   }
 
   // 全局后期（暗角）：离屏 canvas 直接绘制管线（预览 overlay / 导出 compose 同函数，
@@ -1075,10 +1121,13 @@ async function runAudioSmoke(
   }
   // ② 跨过前导（时间轴 1.95s = 音频 0.45s）：音乐起、440Hz 段频谱恢复、画面亮起
   pbRef.current.seek(1.95)
-  await sleep(300)
+  const postReady = await waitForSmokeState(
+    () =>
+      Math.abs(pbRef.current.currentTime - 1.95) < 0.01 && pbRef.current.bars.some((v) => v > 0.05)
+  )
   const postBars = pbRef.current.bars.slice()
   const postCap = captureRegion(stage, 0.3 * 1920, 0.3 * 1080, 0.7 * 1920, 0.7 * 1080)
-  if (postBars.some((v) => v > 0.05) && meanSum(postCap) > 40) {
+  if (postReady && meanSum(postCap) > 40) {
     pass(
       '前导后音乐起（频谱恢复）',
       't=1.95（音频 0.45s）柱峰值 ' +
@@ -1214,6 +1263,10 @@ async function runAudioSmoke(
     }
   }
 
+  // 播放时新建工程，应立即停止旧音源并清空计时和频谱。
+  pbRef.current.play()
+  await sleep(250)
+  const wasPlaying = pbRef.current.isPlaying
   // 新建项目响应探针（用户反馈：新建也卡顿）——resetProject 后 3s 内主线程最大停顿
   {
     let lastTick = performance.now()
@@ -1226,6 +1279,16 @@ async function runAudioSmoke(
     project.resetProject()
     await sleep(3000)
     clearInterval(gapTimer)
+    const idle =
+      wasPlaying &&
+      !pbRef.current.isPlaying &&
+      pbStatus() === 'empty' &&
+      pbRef.current.currentTime === 0 &&
+      pbRef.current.analyzer == null
+    ;(idle ? pass : fail)(
+      '新建停止旧音源',
+      `新建前播放=${wasPlaying}，当前播放=${pbRef.current.isPlaying}，时间=${pbRef.current.currentTime}`
+    )
     if (gapMax < 1500) {
       pass('新建项目响应', '3s 内主线程最大停顿 ' + gapMax.toFixed(0) + 'ms')
     } else {
@@ -1274,13 +1337,14 @@ function App(): React.JSX.Element {
     const tracks = editKfSeg
       ? (editKfSeg.keyframes ?? [])
       : (project.layout.timeline?.keyframes ?? [])
-    const out = structuredClone(edit.view)
+    const out = structuredClone(sceneOf(edit.view))
     const rel = editKfSeg ? kfSelT - editKfSeg.startSec : kfSelT
     for (const tr of tracks) {
       const f = tr.frames.find((fr) => Math.abs(fr.t - rel) < 0.01)
-      if (f) setByPath(out as unknown as Record<string, unknown>, tr.path, f.value)
+      if (f && getByPath(out, tr.path) !== undefined)
+        setByPath(out as unknown as Record<string, unknown>, tr.path, f.value)
     }
-    return out
+    return { ...out, timeline: edit.view.timeline }
   })()
   const [selectedId, setSelectedId] = useState<SelectableId>(null)
   /** 1.1.1 自定义文本框：面板选中编辑的 id（点画布 text: 同步） */
@@ -1397,7 +1461,9 @@ function App(): React.JSX.Element {
                 : 'layers.visualizer'
       return { ...base, nameKey }
     })
-  }, [edit.view.overlayLayers, edit.view.layers, edit.view.texts.extraTexts])
+  }, [edit.view.overlayLayers, edit.view.layers, edit.view.texts.extraTexts, t])
+  const previewAt = useMemo(() => previewResolver(project.layout), [project.layout])
+  const visualizerAt = useCallback((time: number) => previewAt(time).visualizer, [previewAt])
   const pb = useAudioPlayback(
     project.assets.audioFile,
     project.layout.visualizer,
@@ -1406,7 +1472,8 @@ function App(): React.JSX.Element {
     layerFxRef,
     playTimeRef,
     project.layout.audio.leadMs,
-    prefs.previewVolume
+    prefs.previewVolume,
+    visualizerAt
   )
   const pbRef = useRef<PlaybackApi>(pb)
   /** 普通定位（播放条/时间轴空白拖动）＝取消关键帧选择；点关键帧走 onKfSeek 分离 */
@@ -1420,22 +1487,7 @@ function App(): React.JSX.Element {
     project.setEditSegment(segId)
     setKfSelT(tAbs)
   }
-  /**
-   * 1.0.0 T6 差异门控：逐帧 resolve 后用「可动画叶值+片段结构」键缓存。
-   * 布局对象身份与键均未变 → 复用同一对象（React 整树跳过）；只有关键帧动画/片段切换/编辑才重渲。
-   * 第一层失效条件 = 布局对象身份（任何编辑/存档必然换对象）——与 tlDiff 键语义互补。
-   * 缓存用模块级 WeakMap（以布局对象为键，GC 安全；渲染期读写合法，无 ref）。
-   */
-  const canvasLayout = (() => {
-    const cur = project.layout
-    const resolved = resolveLayoutAt(cur, pb.currentTime)
-    if (resolved === cur) return cur
-    const key = resolvedSnapshotKey(resolved)
-    const hit = TL_RESOLVE_CACHE.get(cur)
-    if (hit && hit.key === key) return hit.value
-    TL_RESOLVE_CACHE.set(cur, { key, value: resolved })
-    return resolved
-  })()
+  const canvasLayout = previewAt(pb.currentTime)
   /** T9：重叠校验（非破坏：标红提示；缝隙=全局基线显示，无需处理） */
   const overlapIds = useMemo(
     () => segmentOverlaps({ segments: project.layout.timeline?.segments ?? [] }).flat(),
@@ -1670,10 +1722,13 @@ function App(): React.JSX.Element {
         const pollStart = Date.now()
         let phase = exporterStateRef.current.phase
         // 每变体等待上限（默认 15min；内存验收长跑可用 NIKO_SMOKE_EXPORT_TIMEOUT_MS 放宽）
-        const variantCap = Number(
-          (window as unknown as { NIKO_SMOKE_EXPORT_TIMEOUT_MS?: string })
-            .NIKO_SMOKE_EXPORT_TIMEOUT_MS ?? 900000
-        )
+        const variantCap =
+          resolutions[0] === 'stability'
+            ? 60000
+            : Number(
+                (window as unknown as { NIKO_SMOKE_EXPORT_TIMEOUT_MS?: string })
+                  .NIKO_SMOKE_EXPORT_TIMEOUT_MS ?? 900000
+              )
         while (
           phase !== 'done' &&
           phase !== 'error' &&
@@ -1702,6 +1757,10 @@ function App(): React.JSX.Element {
           outputPath: st.outputPath ?? '',
           metrics: st.metrics ?? undefined
         }
+      }
+      if (resolutions[0] === 'stability') {
+        const { runStabilityExports } = await import('./export/stabilitySmoke')
+        return runStabilityExports(project, runExportOnce, cover)
       }
       for (const rid of resolutions) {
         project.updateText('songTitle', { text: 'smoke-' + rid })
@@ -2435,6 +2494,20 @@ function App(): React.JSX.Element {
       } else {
         add('字体恢复', true, '跳过（未读取到系统字体样本 arial.ttf）')
       }
+      // 二次保存必须使用加载后的素材来源，防止只是复用了旧的 File 或缓存图像。
+      const clean = !projectRef.current.dirty
+      project.updateTextGlobal('artist', { text: '二次保存' })
+      const saved = await project.saveProjectSilent()
+      const reopened = await window.api.project.load()
+      const again = reopened.json ? (JSON.parse(reopened.json) as typeof pf) : null
+      const preserved = (['cover', 'backgroundImage', 'overlays', 'audio', 'font'] as const).every(
+        (key) => JSON.stringify(again?.[key]) === JSON.stringify(pf[key])
+      )
+      add(
+        '再次保存保留素材和外部路径',
+        clean && saved && preserved && again?.layout.texts.artist.text === '二次保存',
+        `初始无修改=${clean}，保存成功=${saved}，素材一致=${preserved}`
+      )
       // 新建项目：应回到默认布局并清空素材
       project.resetProject()
       // 竞态防护：轮询等待 reset 的异步提交完成（曾偶发读到旧状态）

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import type { NormRect, OverlayLayerConfig, OverlayEntryType } from '@shared/layout'
+import { overlayPathPrefix } from '@shared/timeline'
 import { useLocale } from '../../hooks/useLocale'
 import { DeferredSlider } from '../DeferredSlider'
 import type { SelectableId } from '../SceneLayers'
@@ -50,8 +51,7 @@ export function OverlayPanel(props: OverlayPanelProps): React.JSX.Element {
   const [addingId, setAddingId] = useState<string | null>(null)
   const newFileRef = useRef<HTMLInputElement>(null)
   const selected = props.layers.find((o) => props.selectedId === 'overlay:' + o.id) ?? null
-  /** 动态关键帧路径前缀（与 KeyframePanel 的 overlay 条目索引一致） */
-  const selIdx = props.layers.findIndex((o) => o === selected)
+  const kfPrefix = selected ? overlayPathPrefix(selected.id) : ''
 
   const handleAdd = (): void => {
     const id = props.onAdd()
@@ -211,8 +211,8 @@ export function OverlayPanel(props: OverlayPanelProps): React.JSX.Element {
             min={0}
             max={1}
             step={0.01}
-            kfPath={'overlayLayers.' + selIdx + '.fx.breathe'}
-            kfHas={kfOps?.hasKeyframe('overlayLayers.' + selIdx + '.fx.breathe')}
+            kfPath={kfPrefix + 'fx.breathe'}
+            kfHas={kfOps?.hasKeyframe(kfPrefix + 'fx.breathe')}
             onKfAdd={kfOps?.addKeyframeAt}
             onCommit={(v) => props.onUpdate(selected.id, { fx: { ...selected.fx, breathe: v } })}
           />
@@ -232,8 +232,8 @@ export function OverlayPanel(props: OverlayPanelProps): React.JSX.Element {
             min={0}
             max={30}
             step={0.5}
-            kfPath={'overlayLayers.' + selIdx + '.fx.rotateDeg'}
-            kfHas={kfOps?.hasKeyframe('overlayLayers.' + selIdx + '.fx.rotateDeg')}
+            kfPath={kfPrefix + 'fx.rotateDeg'}
+            kfHas={kfOps?.hasKeyframe(kfPrefix + 'fx.rotateDeg')}
             onKfAdd={kfOps?.addKeyframeAt}
             onCommit={(v) => props.onUpdate(selected.id, { fx: { ...selected.fx, rotateDeg: v } })}
           />
@@ -244,8 +244,8 @@ export function OverlayPanel(props: OverlayPanelProps): React.JSX.Element {
             min={0}
             max={1}
             step={0.01}
-            kfPath={'overlayLayers.' + selIdx + '.fx.glowPulse'}
-            kfHas={kfOps?.hasKeyframe('overlayLayers.' + selIdx + '.fx.glowPulse')}
+            kfPath={kfPrefix + 'fx.glowPulse'}
+            kfHas={kfOps?.hasKeyframe(kfPrefix + 'fx.glowPulse')}
             onKfAdd={kfOps?.addKeyframeAt}
             onCommit={(v) => props.onUpdate(selected.id, { fx: { ...selected.fx, glowPulse: v } })}
           />

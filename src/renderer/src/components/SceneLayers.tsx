@@ -939,6 +939,7 @@ function SharedImageFxLayer({
     fx.glowPulse,
     beatPulse,
     beatPeriodSec,
+    beatLeadSec,
     entry,
     opacity
   ])

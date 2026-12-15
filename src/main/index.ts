@@ -335,7 +335,7 @@ async function lumaStatsAt(
   extraVf?: string
 ): Promise<{ avg: number; max: number } | null> {
   try {
-    const vf = ['signalstats,metadata=print', extraVf].filter(Boolean).join(',')
+    const vf = [extraVf, 'signalstats,metadata=print'].filter(Boolean).join(',')
     const res = await new Promise<string>((resolve, reject) => {
       const p = spawn(ff, [
         '-hide_banner',
@@ -560,6 +560,38 @@ async function runSmokeExport(win: BrowserWindow): Promise<void> {
     clearInterval(heapTimer)
     if (report && typeof report === 'object') {
       ;(report as Record<string, unknown>).heapPeakMB = heapPeakMB
+    }
+    if (resolutions[0] === 'stability') {
+      const result = report as {
+        ok: boolean
+        results: Array<{ outputPath: string }>
+        checks?: Record<string, boolean>
+      }
+      if (result.ok) {
+        const ff = await getFFmpegPath()
+        if (!ff) throw new Error('ffmpeg unavailable')
+        const [still, motion] = result.results
+        const text = await lumaStatsAt(ff, still.outputPath, 0.3, 'crop=900:180:100:120')
+        const blank = await lumaStatsAt(ff, still.outputPath, 0.3, 'crop=600:120:640:300')
+        const left = 'crop=540:160:30:64'
+        const right = 'crop=540:160:680:64'
+        const start = await lumaStatsAt(ff, motion.outputPath, 0, left)
+        const moved = await lumaStatsAt(ff, motion.outputPath, 1.2, right)
+        const empty = await lumaStatsAt(ff, motion.outputPath, 1.2, left)
+        const overlay = 'crop=100:100:590:500'
+        const before = await lumaStatsAt(ff, motion.outputPath, 1, overlay)
+        const after = await lumaStatsAt(ff, motion.outputPath, 1.45, overlay)
+        const flash = await lumaStatsAt(ff, motion.outputPath, 2, 'crop=320:120:0:540')
+        result.checks = {
+          staticText: !!text && text.max > 160,
+          hiddenVisualizer: !!blank && blank.max < 40,
+          globalMotion:
+            !!start && !!moved && !!empty && start.max > 160 && moved.max > 160 && empty.max < 40,
+          overlayOpacity: !!before && !!after && before.max < 40 && after.avg > 120,
+          animatedFx: !!flash && flash.avg > 80
+        }
+        result.ok = Object.values(result.checks).every(Boolean)
+      }
     }
     await writeFile(
       join(smokeDir, 'smoke-export-report.json'),

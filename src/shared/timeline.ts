@@ -2,7 +2,7 @@
  * 时间轴与多场景（1.0.0）：纯函数数据模型 + 插值引擎（可单测、零 DOM 依赖）。
  *
  * 模型（用户确认：场景片段 + 片段内关键帧；继承式全局基线=一改即拆）：
- * - 片段（Segment）= 完整布局快照（layout 为 null 时继承全局基线，CoW 语义在 useProject 侧）；
+ * - 片段（Segment）= 场景快照（layout 为 null 时继承全局基线，CoW 语义在 useProject 侧）；
  * - 关键帧轨道（PropertyTrack）= 属性路径 → 关键帧数组（t 相对片段起点，绝对秒）；
  * - 插值引擎：tSec → 片段 → base 布局 → 各轨道逐帧插值（数值 lerp / #rrggbb 颜色通道插值）
  *   → resolveLayoutAt 返回新 ProjectLayout（预览/导出共用同一函数 = 核心约束 A 延伸）。
@@ -10,7 +10,7 @@
  * 缓动函数注入（开闭原则）：复用 fx.ts 的缓动族；新缓动只需加映射。
  */
 
-import type { ProjectLayout } from './layout'
+import { sceneOf, type SceneLayout, type ProjectLayout } from './layout'
 import { beatPeriod, bounceIn, easeInOutQuad, easeOutCubic } from './fx'
 
 export type EasingName = 'linear' | 'easeInOutQuad' | 'easeOutCubic' | 'bounce' | 'hold'
@@ -38,7 +38,7 @@ export interface TimelineSegment {
   /** 绝对秒（> startSec） */
   endSec: number
   /** 布局快照；null = 继承全局基线（未拆分） */
-  layout: ProjectLayout | null
+  layout: SceneLayout | null
   keyframes: PropertyTrack[]
   /** 段内空关键帧槽（裸创建；t 相对段起点） */
   frameSlots?: number[]
@@ -71,9 +71,10 @@ export interface TimelineDocument {
   frameSlots?: number[]
 }
 
-/** 时间轴存在判定（导出/预览接入用：有片段 → 逐帧 resolve） */
+/** 全局轨道即使没有分段也需要逐帧求值。空帧槽本身不改变画面。 */
 export function hasTimeline(layout: ProjectLayout): boolean {
-  return (layout.timeline?.segments ?? []).length > 0
+  const doc = layout.timeline
+  return !!doc?.segments?.length || !!doc?.keyframes?.some((tr) => tr.frames.length > 0)
 }
 
 /** 缓动函数表（注入点：新增缓动只改这里）；导出供关键帧编辑器下拉复用 */
@@ -86,23 +87,41 @@ export const EASINGS: Record<EasingName, (x: number) => number> = {
   hold: (x) => x
 }
 
-/** 点路径导航：读（不存在返回 undefined） */
-export function getByPath(obj: unknown, path: string): unknown {
-  return path.split('.').reduce<unknown>((acc, key) => {
-    if (acc == null) return undefined
-    return (acc as Record<string, unknown>)[key]
-  }, obj)
+/** 层仍按数组顺序绘制，轨道使用 @id 寻址，避免重排/删除导致动画转移。 */
+export function overlayPathPrefix(id: string): string {
+  return 'overlayLayers.@' + id + '.'
 }
 
-/** 点路径写入：中间节点不存在则创建（仅对象层）；返回 true=写过 */
+export function bindOverlayTracks(tracks: PropertyTrack[], scene: SceneLayout): PropertyTrack[] {
+  return tracks.flatMap((tr) => {
+    const match = /^overlayLayers\.(\d+)\.(.+)$/.exec(tr.path)
+    if (!match) return [tr]
+    const layer = scene.overlayLayers?.[Number(match[1])]
+    return layer ? [{ ...tr, path: overlayPathPrefix(layer.id) + match[2] }] : []
+  })
+}
+
+function childAt(obj: unknown, key: string): unknown {
+  if (Array.isArray(obj) && key.startsWith('@')) return obj.find((o) => o?.id === key.slice(1))
+  if (obj == null || !Object.prototype.hasOwnProperty.call(obj, key)) return undefined
+  return (obj as Record<string, unknown>)[key]
+}
+
+export function getByPath(obj: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>(childAt, obj)
+}
+
 export function setByPath(obj: Record<string, unknown>, path: string, value: unknown): boolean {
   const parts = path.split('.')
+  if (parts.some((k) => k === '__proto__' || k === 'constructor' || k === 'prototype')) return false
   let cur = obj
-  for (let i = 0; i < parts.length - 1; i++) {
-    const k = parts[i]
-    const next = cur[k]
-    if (next == null || typeof next !== 'object') cur[k] = {}
-    cur = cur[k] as Record<string, unknown>
+  for (const key of parts.slice(0, -1)) {
+    let next = childAt(cur, key)
+    if (next == null || typeof next !== 'object') {
+      if (Array.isArray(cur)) return false
+      next = cur[key] = {}
+    }
+    cur = next as Record<string, unknown>
   }
   cur[parts[parts.length - 1]] = value
   return true
@@ -278,19 +297,19 @@ export function splitTimelineAt(
   // 空帧槽拆分：<=t0 留左侧段；>t0 平移给新段
   const slots1 = (seg.frameSlots ?? []).filter((x) => x <= t0)
   const slots2 = (seg.frameSlots ?? []).filter((x) => x > t0).map((x) => x - t0)
-  // 切点过渡（NLE 式，doc.transitions）由 useProject 侧按分段结果重映射；
   // 分割产生的新内边界默认硬切（无切点配置）。
   return {
     changed: true,
     segments: [
       ...segs.slice(0, idx),
-      { ...seg, endSec: atSec, keyframes: kf1, frameSlots: slots1 },
+      { ...seg, endSec: atSec, keyframes: kf1, frameSlots: slots1, transitionOut: undefined },
       {
         id: id2,
         startSec: atSec,
         endSec: seg.endSec,
         layout: seg.layout,
         keyframes: kf2,
+        transitionOut: seg.transitionOut,
         frameSlots: slots2
       },
       ...segs.slice(idx + 1)
@@ -317,8 +336,10 @@ function applyTrackSet(
   tracks: PropertyTrack[],
   tSecRel: number
 ): ProjectLayout {
-  const out = cloneLite(base) as ProjectLayout
+  const out = { ...(cloneLite(sceneOf(base)) as SceneLayout), timeline: base.timeline }
   for (const track of tracks) {
+    // 删除的动态属性不能由残留轨道重新创建，轨道也不能修改共享时间轴。
+    if (track.path.startsWith('timeline.') || getByPath(out, track.path) === undefined) continue
     const first = [...track.frames].sort((x, y) => x.t - y.t)[0]
     // 「基准 → 首帧」过渡：t < 首帧 且非 hold → 基准与首帧值按首帧过渡方式渐变（段落到帧）
     if (first && tSecRel < first.t && first.easing !== 'hold') {
@@ -459,9 +480,9 @@ function resolveSegActive(
     if (!seg.layout) {
       return globalTracks.length > 0 ? applyTrackSet(layout, globalTracks, tSec) : layout
     }
-    return seg.layout
+    return { ...seg.layout, audio: layout.audio, timeline: doc }
   }
-  const segBase = seg.layout ?? layout
+  const segBase = seg.layout ? { ...seg.layout, audio: layout.audio, timeline: doc } : layout
   const withGlobal = globalTracks.length > 0 ? applyTrackSet(segBase, globalTracks, tSec) : segBase
   return applyTrackSet(withGlobal, seg.keyframes ?? [], tSec - seg.startSec)
 }
@@ -535,7 +556,7 @@ export function beatTimeAt(layout: ProjectLayout, tSec: number): number {
 export function lerpLayouts(a: ProjectLayout, b: ProjectLayout, p: number): ProjectLayout {
   if (p <= 0) return a
   if (p >= 1) return b
-  return blendValue(a, b, p) as ProjectLayout
+  return { ...(blendValue(sceneOf(a), sceneOf(b), p) as SceneLayout), timeline: b.timeline }
 }
 
 function blendValue(a: unknown, b: unknown, p: number): unknown {

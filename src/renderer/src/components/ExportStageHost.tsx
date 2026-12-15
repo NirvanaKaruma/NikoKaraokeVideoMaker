@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Stage } from 'react-konva'
 import type Konva from 'konva'
+import { beatTimeAt } from '@shared/timeline'
 import type { ProjectLayout } from '@shared/layout'
 import type { SpectrumAnalyzer } from '@shared/spectrum'
 import { SceneLayers } from './SceneLayers'
@@ -65,6 +66,7 @@ export function ExportStageHost(props: ExportStageHostProps): React.JSX.Element 
   const leadSec = Math.max(0, audioLeadSec ?? 0)
   /** 1.0.0 T7：当前布局；setLayout 以 flushSync 同步切换（导出逐帧 resolve 后立即可渲染） */
   const [dl, setDl] = useState(layout)
+  const beatsAt = useMemo(() => (u: number) => beatTimeAt(layout, u), [layout])
   const staticRef = useRef<Konva.Stage>(null)
   const vizRef = useRef<Konva.Stage>(null)
   const fullRef = useRef<Konva.Stage>(null)
@@ -124,7 +126,8 @@ export function ExportStageHost(props: ExportStageHostProps): React.JSX.Element 
       const s = staticRef.current
       const v = vizRef.current
       const f = fullRef.current
-      if (s && v && f && barsHandleRef.current) {
+      // 频谱图层可以隐藏，此时没有柱形回调，舞台仍可导出。
+      if (s && v && f) {
         s.draw()
         onReady({
           renderStatic: () => compositeStage(s, staticOutRef),
@@ -167,6 +170,7 @@ export function ExportStageHost(props: ExportStageHostProps): React.JSX.Element 
       <Stage ref={staticRef} width={width} height={height}>
         <SceneLayers
           layout={dl}
+          beatsAt={beatsAt}
           coverElement={coverElement}
           bgElement={bgElement}
           selectedId={null}
@@ -177,7 +181,7 @@ export function ExportStageHost(props: ExportStageHostProps): React.JSX.Element 
           bars={[]}
           analyzer={analyzer}
           canvasSize={{ width, height }}
-          layers={['background', 'main', 'overlay', 'songTitle', 'artist']}
+          layers={['background', 'main', 'overlay', 'songTitle', 'artist', 'text']}
           layerFxRef={fxStaticHandleRef}
           audioLeadSec={leadSec}
           mediaDurationSec={mediaDurationSec}
@@ -188,6 +192,7 @@ export function ExportStageHost(props: ExportStageHostProps): React.JSX.Element 
       <Stage ref={vizRef} width={width} height={height}>
         <SceneLayers
           layout={dl}
+          beatsAt={beatsAt}
           coverElement={coverElement}
           bgElement={bgElement}
           selectedId={null}
@@ -211,6 +216,7 @@ export function ExportStageHost(props: ExportStageHostProps): React.JSX.Element 
       <Stage ref={fullRef} width={width} height={height}>
         <SceneLayers
           layout={dl}
+          beatsAt={beatsAt}
           coverElement={coverElement}
           bgElement={bgElement}
           selectedId={null}

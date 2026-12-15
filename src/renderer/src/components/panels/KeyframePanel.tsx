@@ -5,7 +5,13 @@ import {
   currentValueAt,
   type KeyframeCatalogEntry
 } from '@shared/keyframeCatalog'
-import type { CutTransitionSpec, EasingName, Keyframe, PropertyTrack } from '@shared/timeline'
+import {
+  overlayPathPrefix,
+  type CutTransitionSpec,
+  type EasingName,
+  type Keyframe,
+  type PropertyTrack
+} from '@shared/timeline'
 import { useLocale } from '../../hooks/useLocale'
 
 export interface KeyframePanelProps {
@@ -69,15 +75,11 @@ export function KeyframePanel(props: KeyframePanelProps): React.JSX.Element {
     0.1,
     props.segId ? props.segEndSec - props.segStartSec : props.durationSec
   )
-  /**
-   * 附加图层（overlay）动态关键帧条目（用户需求：新加的图/元素也能单独打关键帧）：
-   * 路径按数组索引定位（overlayLayers.<i>.rect.x …），i18n 标签 = 图层 {i} · 字段。
-   * 已知限制：层删除/重排后旧路径失配（v1 记录，后续可改用稳定层 id 路径协议）。
-   */
+  // 编号只用于界面展示，轨道路径跟随稳定的图层 id。
   const overlayEntries: (KeyframeCatalogEntry & { dynamic: true; idx: number })[] = (
     props.view.overlayLayers ?? []
-  ).flatMap((_o, idx) => {
-    const b = 'overlayLayers.' + idx + '.'
+  ).flatMap((o, idx) => {
+    const b = overlayPathPrefix(o.id)
     const mk = (
       path: string,
       labelKey: string,
@@ -181,8 +183,7 @@ export function KeyframePanel(props: KeyframePanelProps): React.JSX.Element {
     if (!c) return path
     const dyn = c as KeyframeCatalogEntry & { dynamic?: boolean; idx?: number; id?: string }
     if (dyn.dynamic && dyn.id != null && dyn.path.startsWith('canvasFx.effects.')) {
-      // 1.2.0 特效条目：特效名 · 强度（id 即 type，取特效显示名）
-      const fxKey = 'fx.effect.' + dyn.id
+      const fxKey = 'fx.effect.' + props.view.canvasFx.effects[dyn.id].type
       return t(fxKey) + ' · ' + t(c.labelKey)
     }
     return dyn.dynamic

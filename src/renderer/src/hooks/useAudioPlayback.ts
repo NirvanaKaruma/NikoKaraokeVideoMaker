@@ -1,12 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { VisualizerConfig } from '@shared/layout'
-import {
-  createSpectrumAnalyzer,
-  mixToMono,
-  spectrumAt,
-  type SpectrumAnalyzer
-} from '@shared/spectrum'
-import { smoothBarsFx, type SmoothFxState } from '@shared/fx'
+import { createSpectrumAnalyzer, mixToMono, type SpectrumAnalyzer } from '@shared/spectrum'
+import type { SmoothFxState } from '@shared/fx'
+import { frameBars } from '@shared/frameAudio'
 import { AUDIO_DURATION_REJECT_SEC, audioDurationPolicy } from '@shared/audioGuard'
 import { placeholderBars } from '@shared/color'
 import { t } from '@shared/i18n'
@@ -177,7 +173,8 @@ export function useAudioPlayback(
   /** 前导留白（0.7.0，ms）：播放时间轴含前导——前奏黑场/标题卡 + 音乐延后（与导出一致）；0 = 旧行为 */
   leadMs = 0,
   /** 预览音量（1.0.0 设置重构）：0–1；仅扬声器输出（频谱/导出不受影响）；运行时即时生效 */
-  volume = 1
+  volume = 1,
+  configAt?: (time: number) => VisualizerConfig
 ): PlaybackApi {
   const ctxRef = useRef<AudioContext | null>(null)
   const bufferRef = useRef<AudioBuffer | null>(null)
@@ -194,7 +191,8 @@ export function useAudioPlayback(
   const playingRef = useRef(false)
   const manualStopRef = useRef(false)
   const smoothFxRef = useRef<SmoothFxState>({ prev: null, peak: null })
-  const lastBarsRef = useRef<Float32Array | null>(null)
+  const lastBarsRef = useRef<number[] | null>(null)
+  const configAtRef = useRef(configAt)
   const configRef = useRef(config)
   /** 前导秒（ref 化：rAF/回调里读到最新值；0 = 无前导） */
   const leadSecRef = useRef(Math.max(0, leadMs) / 1000)
@@ -235,7 +233,8 @@ export function useAudioPlayback(
 
   useEffect(() => {
     configRef.current = config
-  }, [config])
+    configAtRef.current = configAt
+  }, [config, configAt])
 
   useEffect(() => {
     leadSecRef.current = Math.max(0, leadMs) / 1000
@@ -266,22 +265,9 @@ export function useAudioPlayback(
     if (timeBoxRefStable.current) timeBoxRefStable.current.current = t
     const an = analyzerRef.current
     if (!an) return
-    const cfg = configRef.current
-    const lead = leadSecRef.current
-    // 可视化-音频偏移校准：仅可视化时间轴偏移 ms，音频播放不动
-    const audioT = t - lead
-    // 0.7.0 前导：音乐未开始 → 静音柱（与导出 lead 段一致；清平滑态——从零起而非缓慢衰减）；
-    // 避免负 t 采样
-    let target: Float32Array
-    if (audioT < 0) {
-      smoothFxRef.current = { prev: null, peak: null }
-      target = new Float32Array(cfg.barCount)
-    } else {
-      target = spectrumAt(an, audioT + cfg.offsetMs / 1000, cfg.barCount, null, cfg.sensitivity)
-    }
-    const smoothed = smoothBarsFx(smoothFxRef.current, target, cfg.attack, cfg.decay, cfg.peakFall)
-    lastBarsRef.current = smoothed
-    const arr = Array.from(smoothed)
+    const cfg = configAtRef.current?.(t) ?? configRef.current
+    const arr = frameBars(an, cfg, t - leadSecRef.current, smoothFxRef.current)
+    lastBarsRef.current = arr
     if (viaState || !sinkRef.current?.current) {
       setBars(arr) // 命令式通道失效时回退 React state（预览始终更新）
     } else {
@@ -332,24 +318,29 @@ export function useAudioPlayback(
   useEffect(() => {
     let cancelled = false
     let cancelDecode: (() => void) | null = null
+    // 换曲或新建时立即断开旧音源，旧时钟、分析器和上次的峰值都不能沿用。
+    playingRef.current = false
+    bufferRef.current = null
+    analyzerRef.current = null
+    monoRef.current = null
+    monoSrRef.current = 0
+    offsetRef.current = 0
+    lastBarsRef.current = null
+    smoothFxRef.current = { prev: null, peak: null }
+    if (timeBoxRefStable.current) timeBoxRefStable.current.current = 0
     void (async () => {
-      if (!audioFile) {
-        bufferRef.current = null
-        analyzerRef.current = null
-        offsetRef.current = 0
-        smoothFxRef.current = { prev: null, peak: null }
-        if (cancelled) return
-        setStatus('empty')
-        setDuration(0)
-        setCurrentTime(0)
-        setAnalyzer(null)
-        setBars(placeholderBars(configRef.current.barCount))
-        return
-      }
+      // 同一轮内反复切换时只为最后一首解码和更新 UI。
+      await Promise.resolve()
       if (cancelled) return
-      setStatus('loading')
+      setIsPlaying(false)
+      setDuration(0)
+      setCurrentTime(0)
+      setAnalyzer(null)
+      setBars(placeholderBars(configRef.current.barCount))
       setError(null)
       setWarning(null)
+      setStatus(audioFile ? 'loading' : 'empty')
+      if (!audioFile) return
       try {
         // 0.7.0 超长音频护栏：ffmpeg -i 探测容器头时长（不解码，~百毫秒）→ >60min 直接拒绝。
         // 探测在读取 file.arrayBuffer 之前进行（超长文件的字节读入本身也是内存压力）。
@@ -373,6 +364,7 @@ export function useAudioPlayback(
           }
         }
         const ab = await audioFile.arrayBuffer()
+        if (cancelled) return
         const ctx = ensureCtx()
         if (!ctx) throw new Error(t('playback.noWebAudio'))
         let result: WorkerDecodeResult | null = null
@@ -389,11 +381,13 @@ export function useAudioPlayback(
             decodePath = ''
           }
         }
+        if (cancelled) return
         if (decodePath) {
           try {
             const s = startPcmStreamDecode(decodePath)
             cancelDecode = s.cancel
             const outcome = await s.promise
+            if (cancelled) return
             if (outcome.kind === 'ok') {
               result = outcome.result
             } else if (outcome.error === 'too-long') {
@@ -478,6 +472,10 @@ export function useAudioPlayback(
       // 取消在途解码：终止 Worker + 杀掉 main 侧 ffmpeg 子进程
       //（换文件 / 新建项目时不再有空转的解码流与内存驻留）
       cancelDecode?.()
+      const src = sourceRef.current
+      sourceRef.current = null
+      src?.stop()
+      src?.disconnect()
     }
   }, [audioFile, computeBars, normalizeFreqRange])
 
@@ -578,13 +576,14 @@ export function useAudioPlayback(
       an.freqMax = range.freqMax
     }
     if (status === 'ready') {
-      computeBars(offsetRef.current, true)
+      computeBars(timeBoxRefStable.current?.current ?? offsetRef.current, true)
     }
   }, [
     config.barCount,
     config.freqMin,
     config.freqMax,
     config.sensitivity,
+    configAt,
     status,
     computeBars,
     normalizeFreqRange
