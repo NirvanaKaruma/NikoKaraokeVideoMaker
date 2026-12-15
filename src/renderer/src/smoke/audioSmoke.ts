@@ -257,10 +257,11 @@ export async function runAudioSmoke(
   await sleep(250)
 
   // 播放中折线动态（0.4.0 回归）：wave 播放中 p1/p2 两时刻可视化区应随频谱变化。
-  // 只从一次连续播放的折线更新事件取样。短音频的帧可能在两次定时轮询之间出现。
+  // 起播前已绘制 440 Hz，首个 pointsChange 可能直接跨入第二段。先记录基线，
+  // 第二帧必须来自连续播放中的更新事件，不能靠再次 seek 取得。
   project.updateVisualizer({ style: 'wave' })
   pbRef.current.seek(0.2)
-  await waitForSmokeState(
+  const waveReady = await waitForSmokeState(
     () => pbRef.current.currentTime === 0.2 && Math.abs(linePeakColumn() - 61) <= 6
   )
   const line = stage.findOne('.viz-line')
@@ -273,6 +274,7 @@ export async function runAudioSmoke(
       samples.push({ peak, pixels: captureRegion(stage, vizX0, vizY0, vizX1, vizY1) })
     }
   }
+  if (waveReady) sampleLine()
   line?.on('pointsChange', sampleLine)
   try {
     pbRef.current.play()
@@ -283,7 +285,7 @@ export async function runAudioSmoke(
   }
   const diffW = samples.length === 2 ? countDiffPixels(samples[0].pixels, samples[1].pixels) : 0
   const waveInfo = `wave 峰值 #${samples[0]?.peak ?? '-'} → #${samples[1]?.peak ?? '-'}，差异像素 ${diffW}`
-  if (diffW > 70) {
+  if (waveReady && diffW > 70) {
     pass('播放中折线更新', waveInfo)
   } else {
     fail('播放中折线更新', waveInfo + '（预期 440Hz → 1200Hz，差异 >70）')
