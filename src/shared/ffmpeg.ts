@@ -51,9 +51,12 @@ export interface DownloadProgress {
   message: string
 }
 
+/** 外部路径由用户持有；内存素材只在主进程任务执行期间落盘。 */
+export type AudioInput = string | { name: string; bytes: ArrayBuffer }
+
 export interface MergeRequest {
   videoPath: string
-  audioPath: string
+  audio: AudioInput
   outputPath: string
   /** 音频时长 ms（用于合并进度百分比与淡出起点） */
   durationMs: number
@@ -78,6 +81,14 @@ export function buildAudioFilter(
   if (leadMs > 0) parts.push(`adelay=${leadMs}:all=1`)
   if (leadMs > 0) parts.push('apad')
   return parts.join(',')
+}
+
+/** FFmpeg -progress 的 out_time_ms 名称沿用旧约定，数值与 out_time_us 一样是微秒。 */
+export function mergeProgressPercent(line: string, durationMs: number, leadMs = 0): number | null {
+  const match = /^out_time_ms=(-?\d+)$/.exec(line.trim())
+  if (!match || !(durationMs > 0)) return null
+  const totalUs = (durationMs + Math.max(0, leadMs)) * 1000
+  return Math.max(0, Math.min(100, Math.round((Number(match[1]) * 100) / totalUs)))
 }
 
 export interface MergeProgress {

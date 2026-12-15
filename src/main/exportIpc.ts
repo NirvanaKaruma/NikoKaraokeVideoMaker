@@ -4,7 +4,14 @@ import { promises as fs } from 'fs'
 import { join } from 'path'
 import { IPC } from '../shared/ipc'
 import { t } from '../shared/i18n'
-import { type MergeProgress, type MergeRequest, buildAudioFilter } from '../shared/ffmpeg'
+import {
+  type MergeProgress,
+  type MergeRequest,
+  buildAudioFilter,
+  mergeProgressPercent
+} from '../shared/ffmpeg'
+import { trackTempVideo, releaseTempVideo, withVideoOutput } from './tempVideo'
+import { withAudioFile } from './audioInput'
 import { getFFmpegPath, runFfmpeg } from './ffmpeg'
 
 interface MergeInvoke extends MergeRequest {
@@ -12,7 +19,7 @@ interface MergeInvoke extends MergeRequest {
 }
 
 /** 合并任务句柄（按 mergeId 取消） */
-const mergeHandles = new Map<string, { kill: () => void }>()
+const mergeHandles = new Map<string, AbortController>()
 
 export function registerExportIpc(): void {
   ipcMain.handle(IPC.exportPickOutput, async (e, defaultName: string) => {
@@ -32,14 +39,17 @@ export function registerExportIpc(): void {
     return res.canceled ? null : (res.filePath ?? null)
   })
 
-  ipcMain.handle(IPC.exportSaveVideo, async (_e, buffer: ArrayBuffer, name: string) => {
+  ipcMain.handle(IPC.exportSaveVideo, async (_e, buffer: ArrayBuffer) => {
     const dir = join(app.getPath('temp'), 'niko-export')
     await fs.mkdir(dir, { recursive: true })
-    const path = join(dir, name)
-    await fs.writeFile(path, Buffer.from(buffer))
-    return path
+    const path = join(dir, 'niko-video-' + crypto.randomUUID() + '.mp4')
+    await fs.writeFile(path, Buffer.from(buffer), { flag: 'wx' })
+    return trackTempVideo(path)
   })
 
+  ipcMain.handle(IPC.exportDiscardVideo, (_e, path: string) => releaseTempVideo(path))
+
+  // 工程自测用的外部素材需要跨多次保存、打开，生命周期与单次解码或导出无关。
   ipcMain.handle(IPC.exportSaveAudio, async (_e, buffer: ArrayBuffer, name: string) => {
     const dir = join(app.getPath('temp'), 'niko-export')
     await fs.mkdir(dir, { recursive: true })
@@ -49,66 +59,94 @@ export function registerExportIpc(): void {
   })
 
   ipcMain.handle(IPC.exportMerge, async (e, req: MergeInvoke) => {
-    const sender = e.sender
-    const ffmpegPath = await getFFmpegPath()
-    if (!ffmpegPath) {
-      return { ok: false, error: t('ffmpeg.noAvailable') }
-    }
-    // 兜底：输出文件 = 音频源文件 → ffmpeg 无法原地覆盖输入，直接给出可读错误
-    const same = (a: string, b: string): boolean =>
-      a.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() ===
-      b.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-    if (same(req.outputPath, req.audioPath)) {
-      return { ok: false, error: t('ffmpeg.mergeFailSameFile') }
-    }
-    // 0.7.0 音频工程：淡入淡出（歌曲本体）→ 前导 adelay+apad；全 0 时不追加 -af（与 0.6.5 一致）
-    const audioFilter = req.audioEngine
-      ? buildAudioFilter(
-          req.audioEngine.leadMs,
-          req.audioEngine.fadeInSec,
-          req.audioEngine.fadeOutSec,
-          req.durationMs / 1000
-        )
-      : ''
-    const args = [
-      '-y',
-      '-i',
-      req.videoPath,
-      '-i',
-      req.audioPath,
-      '-map',
-      '0:v:0',
-      '-map',
-      '1:a:0',
-      '-c:v',
-      'copy',
-      '-c:a',
-      'aac',
-      '-b:a',
-      '192k',
-      ...(audioFilter ? ['-af', audioFilter] : []),
-      '-shortest',
-      '-movflags',
-      '+faststart',
-      '-progress',
-      'pipe:1',
-      '-nostats',
-      req.outputPath
-    ]
-    const run = runFfmpeg(ffmpegPath, args, {
-      onStdoutLine: (line) => {
-        const m = /out_time_ms=(\d+)/.exec(line)
-        if (m && req.durationMs > 0 && !sender.isDestroyed()) {
-          const percent = Math.min(100, Math.round((Number(m[1]) / req.durationMs) * 100))
-          const progress: MergeProgress = { percent, message: t('ffmpeg.mergeProgress') }
-          sender.send(IPC.exportMergeProgress, progress)
-        }
-      }
-    })
-    mergeHandles.set(req.mergeId, run)
+    const controller = new AbortController()
+    const { signal } = controller
+    mergeHandles.set(req.mergeId, controller)
     try {
-      const res = await run.promise
+      const ffmpegPath = await getFFmpegPath()
+      if (!ffmpegPath) return { ok: false, error: t('ffmpeg.noAvailable') }
+      signal.throwIfAborted()
+      return await withAudioFile(req.audio, join(app.getPath('temp'), 'niko-export'), (audioPath) =>
+        mergeMedia(e.sender, ffmpegPath, req, audioPath, signal)
+      )
+    } finally {
       mergeHandles.delete(req.mergeId)
+      // 合并前准备失败或中途取消时也要释放已编码的临时视频。
+      await releaseTempVideo(req.videoPath)
+    }
+  })
+
+  ipcMain.handle(IPC.exportMergeCancel, (_e, mergeId: string) => {
+    mergeHandles.get(mergeId)?.abort()
+    return true
+  })
+}
+
+async function mergeMedia(
+  sender: Electron.WebContents,
+  ffmpegPath: string,
+  req: MergeInvoke,
+  audioPath: string,
+  signal: AbortSignal
+): Promise<{ ok: boolean; error?: string }> {
+  signal.throwIfAborted()
+  // 兜底：输出文件 = 音频源文件 → ffmpeg 无法原地覆盖输入，直接给出可读错误
+  const same = (a: string, b: string): boolean =>
+    a.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() ===
+    b.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  if (same(req.outputPath, audioPath)) {
+    return { ok: false, error: t('ffmpeg.mergeFailSameFile') }
+  }
+  try {
+    return await withVideoOutput(req.outputPath, signal, async (pending) => {
+      signal.throwIfAborted()
+      // 0.7.0 音频工程：淡入淡出（歌曲本体）→ 前导 adelay+apad；全 0 时不追加 -af（与 0.6.5 一致）
+      const audioFilter = req.audioEngine
+        ? buildAudioFilter(
+            req.audioEngine.leadMs,
+            req.audioEngine.fadeInSec,
+            req.audioEngine.fadeOutSec,
+            req.durationMs / 1000
+          )
+        : ''
+      const args = [
+        '-y',
+        '-i',
+        req.videoPath,
+        '-i',
+        audioPath,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '192k',
+        ...(audioFilter ? ['-af', audioFilter] : []),
+        '-shortest',
+        '-movflags',
+        '+faststart',
+        '-progress',
+        'pipe:1',
+        '-nostats',
+        pending
+      ]
+      const run = runFfmpeg(ffmpegPath, args, {
+        onStdoutLine: (line) => {
+          const percent = mergeProgressPercent(line, req.durationMs, req.audioEngine?.leadMs)
+          if (percent !== null && !sender.isDestroyed() && !signal.aborted) {
+            const progress: MergeProgress = { percent, message: t('ffmpeg.mergeProgress') }
+            sender.send(IPC.exportMergeProgress, progress)
+          }
+        }
+      })
+      signal.addEventListener('abort', run.kill, { once: true })
+      const res = await run.promise
+      signal.removeEventListener('abort', run.kill)
+      signal.throwIfAborted()
       if (res.code !== 0) {
         const tail = (res.stderr || res.stdout).slice(-600)
         const stderr = res.stderr || ''
@@ -131,19 +169,12 @@ export function registerExportIpc(): void {
         return { ok: false, error: hint || t('ffmpeg.mergeFailGeneric', { tail }) }
       }
       return { ok: true }
-    } finally {
-      mergeHandles.delete(req.mergeId)
-      // 清理临时纯视频文件
-      await fs.rm(req.videoPath, { force: true }).catch(() => undefined)
-    }
-  })
-
-  ipcMain.handle(IPC.exportMergeCancel, (_e, mergeId: string) => {
-    const h = mergeHandles.get(mergeId)
-    if (h) {
-      h.kill()
-      mergeHandles.delete(mergeId)
-    }
-    return true
-  })
+    })
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY')
+      return { ok: false, error: t('ffmpeg.mergeFailPermission') }
+    if (code === 'ENOSPC') return { ok: false, error: t('ffmpeg.mergeFailDisk') }
+    throw error
+  }
 }

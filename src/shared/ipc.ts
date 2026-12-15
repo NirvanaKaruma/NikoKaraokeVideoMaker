@@ -54,6 +54,7 @@ export const IPC = {
   /** 导出 */
   exportPickOutput: 'export:pick-output',
   exportSaveVideo: 'export:save-video',
+  exportDiscardVideo: 'export:discard-video',
   exportSaveAudio: 'export:save-audio',
   exportMerge: 'export:merge',
   exportMergeCancel: 'export:merge:cancel',

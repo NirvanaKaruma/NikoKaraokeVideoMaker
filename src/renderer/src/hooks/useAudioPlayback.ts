@@ -247,36 +247,22 @@ export function useAudioPlayback(
         const ctx = ensureCtx()
         if (!ctx) throw new Error(t('playback.noWebAudio'))
         let result: PcmAudio | null = null
-        // 路径①：ffmpeg 子进程解码。拖放文件走磁盘路径；
-        // 无路径来源（内存生成/粘贴）先写临时文件再交给 ffmpeg。
-        let decodePath = filePath
-        if (!decodePath) {
-          try {
-            ab = await audioFile.arrayBuffer()
-            if (cancelled) return
-            decodePath = await window.api.exportApi.saveAudio(
-              ab,
-              'decode-' + Date.now() + '.' + (audioFile.name.split('.').pop() ?? 'bin')
-            )
-          } catch {
-            decodePath = ''
+        // 文件路径为空时主进程只在本次解码期间保留临时输入。失败时复用原字节回退。
+        try {
+          if (!filePath) ab = await audioFile.arrayBuffer()
+          if (cancelled) return
+          const input = ab ? { name: audioFile.name, bytes: ab } : filePath
+          result = await decodePcmStream(input, ctx, abort.signal)
+        } catch (error) {
+          if (cancelled) return
+          // 超长文件不能走整文件解码兜底。
+          if (error instanceof Error && error.message === 'too-long') {
+            setStatus('error')
+            setError(t('audio.tooLong', { mins: Math.round(AUDIO_DURATION_REJECT_SEC / 60) }))
+            return
           }
         }
         if (cancelled) return
-        if (decodePath) {
-          try {
-            result = await decodePcmStream(decodePath, ctx, abort.signal)
-          } catch (error) {
-            if (cancelled) return
-            // 超长文件不能走整文件解码兜底。
-            if (error instanceof Error && error.message === 'too-long') {
-              setStatus('error')
-              setError(t('audio.tooLong', { mins: Math.round(AUDIO_DURATION_REJECT_SEC / 60) }))
-              return
-            }
-          }
-          if (cancelled) return
-        }
         let decoded: AudioBuffer
         let mono: Float32Array
         let sampleRate: number

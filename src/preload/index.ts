@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import { electronAPI } from '@electron-toolkit/preload'
 import { IPC } from '../shared/ipc'
 import type {
+  AudioInput,
   DownloadProgress,
   FfmpegConfig,
   FfmpegDetectInfo,
@@ -114,7 +115,7 @@ const api = {
      * cancel：中止（换文件/新建项目时调用，杀掉 main 侧 ffmpeg 子进程）。
      */
     audioDecodeStart: (
-      path: string
+      input: AudioInput
     ): Promise<{
       ok: boolean
       token?: string
@@ -123,7 +124,7 @@ const api = {
       sampleRate?: number
       channels?: number
       error?: string
-    }> => ipcRenderer.invoke(IPC.audioDecodeStart, path),
+    }> => ipcRenderer.invoke(IPC.audioDecodeStart, input),
     audioDecodeRead: (
       token: string,
       offset: number,
@@ -152,6 +153,7 @@ const api = {
       ipcRenderer.invoke(IPC.exportPickOutput, defaultName),
     saveVideo: (buffer: ArrayBuffer, name: string): Promise<string> =>
       ipcRenderer.invoke(IPC.exportSaveVideo, buffer, name),
+    discardVideo: (path: string): Promise<void> => ipcRenderer.invoke(IPC.exportDiscardVideo, path),
     saveAudio: (buffer: ArrayBuffer, name: string): Promise<string> =>
       ipcRenderer.invoke(IPC.exportSaveAudio, buffer, name),
     merge: (req: MergeRequest & { mergeId: string }): Promise<{ ok: boolean; error?: string }> =>

@@ -103,6 +103,7 @@ export function useExporter(args: UseExporterArgs): {
         RESOLUTIONS.find((r) => r.id === layout.export.resolutionId) ?? RESOLUTIONS[1]
       const abort = abortRef.current
       if (!abort) return
+      let pendingVideo: string | null = null
       try {
         // 1) 编码纯视频（renderer；1.0.0 T7b 流式写盘 = diskName 提供时直落盘，moov 尾置）
         let previous: ExportProgressInfo | undefined
@@ -127,6 +128,8 @@ export function useExporter(args: UseExporterArgs): {
             })
           }
         })
+        pendingVideo = result.streamPath
+        if (abortRef.current !== abort) return
         // 合并只需要编码文件，先卸载大画布。
         setStageRequest(null)
         if (result.metrics) update({ metrics: result.metrics })
@@ -148,38 +151,42 @@ export function useExporter(args: UseExporterArgs): {
             result.buffer ?? new ArrayBuffer(0),
             'video-' + Date.now() + '.mp4'
           ))
-        // 3) 音频路径：优先原文件路径（拖放/选择），缺失则把字节写临时文件（无路径来源如内存生成）
-        let audioPath = a.audioFile ? window.api.getFilePath(a.audioFile) : ''
-        if (!audioPath && a.audioFile) {
-          const ab = await a.audioFile.arrayBuffer()
-          audioPath = await window.api.exportApi.saveAudio(
-            ab,
-            'audio-' + Date.now() + '.' + (a.audioFile.name.split('.').pop() ?? 'bin')
-          )
+        pendingVideo = videoPath
+        // 3) 只有内存素材需要传字节。主进程在合并任务内负责落盘和释放。
+        if (!a.audioFile) throw new Error(t('exporter.noAudioPath'))
+        const audio = window.api.getFilePath(a.audioFile) || {
+          name: a.audioFile.name,
+          bytes: await a.audioFile.arrayBuffer()
         }
-        if (!audioPath) throw new Error(t('exporter.noAudioPath'))
+        abort.signal.throwIfAborted()
         // 4) ffmpeg 合并
         const mergeId = crypto.randomUUID()
         mergeIdRef.current = mergeId
         update({ phase: 'merging', mergePercent: 0, message: t('exporter.merging') })
         const off = window.api.exportApi.onMergeProgress((p) => {
+          if (abort.signal.aborted) return
           update({ phase: 'merging', mergePercent: p.percent, message: p.message })
         })
-        const res = await window.api.exportApi.merge({
-          mergeId,
-          videoPath,
-          audioPath,
-          outputPath: a.outputPathRef.current ?? '',
-          durationMs: a.durationMs,
-          audioEngine: {
-            leadMs: layout.audio.leadMs,
-            fadeInSec: layout.audio.fadeInSec,
-            fadeOutSec: layout.audio.fadeOutSec
-          }
-        })
-        off()
-        mergeIdRef.current = null
-        if (!res.ok) throw new Error(res.error ?? t('exporter.mergeFailed'))
+        try {
+          const res = await window.api.exportApi.merge({
+            mergeId,
+            videoPath,
+            audio,
+            outputPath: a.outputPathRef.current ?? '',
+            durationMs: a.durationMs,
+            audioEngine: {
+              leadMs: layout.audio.leadMs,
+              fadeInSec: layout.audio.fadeInSec,
+              fadeOutSec: layout.audio.fadeOutSec
+            }
+          })
+          pendingVideo = null // 主进程已在合并结束时释放
+          abort.signal.throwIfAborted()
+          if (!res.ok) throw new Error(res.error ?? t('exporter.mergeFailed'))
+        } finally {
+          off()
+          if (mergeIdRef.current === mergeId) mergeIdRef.current = null
+        }
         update({
           phase: 'done',
           encoded: a.durationMs ? Math.round((a.durationMs / 1000) * layout.export.fps) : 0,
@@ -188,6 +195,7 @@ export function useExporter(args: UseExporterArgs): {
           message: t('exporter.exportDone', { path: a.outputPathRef.current ?? '' })
         })
       } catch (e) {
+        if (abortRef.current !== abort) return
         if (abort.signal.aborted) {
           update({ phase: 'cancelled', message: t('exporter.exportCancelled') })
         } else {
@@ -195,7 +203,10 @@ export function useExporter(args: UseExporterArgs): {
           update({ phase: 'error', error: msg, message: t('exporter.exportFailed') })
         }
       } finally {
-        setStageRequest(null)
+        // 编码已完成但音频读取失败、取消或 IPC 异常时，合并任务可能还没有接管视频。
+        if (pendingVideo)
+          await window.api.exportApi.discardVideo(pendingVideo).catch(() => undefined)
+        if (abortRef.current === abort) setStageRequest(null)
       }
     },
     [update]

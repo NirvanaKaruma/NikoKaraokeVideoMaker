@@ -1,5 +1,6 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type {
+  AudioInput,
   DownloadProgress,
   FfmpegConfig,
   FfmpegDetectInfo,
@@ -74,7 +75,7 @@ declare global {
         readFile: (path: string) => Promise<{ ok: boolean; buffer?: ArrayBuffer; error?: string }>
         readBytes: (path: string) => Promise<Uint8Array>
         /** P0 音频解码（文件流式）：start → read 循环 → dispose；cancel 中止 */
-        audioDecodeStart: (path: string) => Promise<{
+        audioDecodeStart: (input: AudioInput) => Promise<{
           ok: boolean
           token?: string
           path?: string
@@ -101,6 +102,7 @@ declare global {
       exportApi: {
         pickOutput: (defaultName: string) => Promise<string | null>
         saveVideo: (buffer: ArrayBuffer, name: string) => Promise<string>
+        discardVideo: (path: string) => Promise<void>
         saveAudio: (buffer: ArrayBuffer, name: string) => Promise<string>
         merge: (req: MergeRequest & { mergeId: string }) => Promise<{ ok: boolean; error?: string }>
         cancelMerge: (mergeId: string) => Promise<boolean>

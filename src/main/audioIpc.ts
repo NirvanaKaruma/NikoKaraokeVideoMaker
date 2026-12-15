@@ -3,6 +3,8 @@ import { createWriteStream, promises as fs } from 'fs'
 import { join } from 'path'
 import { spawn } from 'child_process'
 import { pipeline } from 'stream/promises'
+import { withAudioFile } from './audioInput'
+import type { AudioInput } from '../shared/ffmpeg'
 import { IPC } from '../shared/ipc'
 import { getFFmpegPath, probeMediaDurationSec } from './ffmpeg'
 
@@ -22,6 +24,9 @@ const audioDecodeSessions = new Map<string, AudioDecodeSession>()
 /** 单块 PCM 字节数：4MB 分块拉取（渲染侧 transfer 进 Worker，块间让出事件循环） */
 const PCM_CHUNK_BYTES = 4 * 1024 * 1024
 
+// 在写入内存素材之前排序，防止先发起的慢请求反过来取消新素材。
+let latestDecodeRequest = 0
+
 const pcmTempPath = (token: string): string =>
   join(app.getPath('temp'), 'niko-audio-' + token + '.pcmf32le')
 
@@ -32,7 +37,8 @@ const pcmTempPath = (token: string): string =>
  */
 async function startAudioDecode(
   sender: Electron.IpcMainInvokeEvent,
-  path: string
+  path: string,
+  request: number
 ): Promise<{
   ok: boolean
   token?: string
@@ -44,9 +50,11 @@ async function startAudioDecode(
 }> {
   const ff = await getFFmpegPath()
   if (!ff) return { ok: false, error: 'no-ffmpeg' }
+  if (request !== latestDecodeRequest) return { ok: false, error: 'cancelled' }
   // 新会话开始前也要释放旧文件句柄，否则正在分块读取的临时文件会留在磁盘。
   await Promise.all(Array.from(audioDecodeSessions.keys(), disposeAudioDecode))
-  const token = sender.sender.id + '-' + Date.now()
+  if (request !== latestDecodeRequest) return { ok: false, error: 'cancelled' }
+  const token = sender.sender.id + '-' + crypto.randomUUID()
   const tmpPath = pcmTempPath(token)
   const session: AudioDecodeSession = {
     proc: null,
@@ -85,7 +93,10 @@ async function startAudioDecode(
     errTail = String(d).slice(-500)
   })
   const closeP = new Promise<number | null>((res) => {
-    proc.on('close', res)
+    proc.once('error', (error) => {
+      errTail = error.message
+    })
+    proc.once('close', res)
   })
   session.closedP = closeP
   try {
@@ -113,6 +124,8 @@ async function startAudioDecode(
     }
   } catch (err) {
     session.cancelled = true
+    if (proc.exitCode === null) proc.kill()
+    await closeP
     await fs.unlink(tmpPath).catch(() => undefined)
     audioDecodeSessions.delete(token)
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -171,9 +184,12 @@ async function cancelAudioDecode(token: string): Promise<void> {
 }
 
 export function registerAudioIpc(): void {
-  ipcMain.handle(IPC.audioDecodeStart, async (e, path: string) => {
-    if (typeof path !== 'string' || !path) return { ok: false, error: 'bad-path' }
-    return startAudioDecode(e, path)
+  ipcMain.handle(IPC.audioDecodeStart, async (e, input: AudioInput) => {
+    if (!input) return { ok: false, error: 'bad-path' }
+    const request = ++latestDecodeRequest
+    return withAudioFile(input, join(app.getPath('temp'), 'niko-export'), (path) =>
+      startAudioDecode(e, path, request)
+    )
   })
 
   ipcMain.handle(IPC.audioDecodeRead, (_e, token: string, offset: number, length: number) =>

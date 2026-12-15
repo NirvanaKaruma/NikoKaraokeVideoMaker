@@ -1,3 +1,4 @@
+import type { AudioInput } from '@shared/ffmpeg'
 import { MAX_DECODE_STREAM_BYTES } from '@shared/audioGuard'
 import type { PcmBlock } from '../workers/pcmBlock'
 
@@ -43,12 +44,13 @@ function splitBlock(
 
 /** Worker 只处理当前的交错 f32 块。AudioBuffer 仅在主线程可用。 */
 export async function decodePcmStream(
-  path: string,
+  input: AudioInput,
   ctx: AudioContext,
   signal: AbortSignal
 ): Promise<PcmAudio> {
   const api = window.api.project
-  const start = await api.audioDecodeStart(path)
+  signal.throwIfAborted()
+  const start = await api.audioDecodeStart(input)
   if (!start.ok || !start.token) throw new Error(start.error ?? 'start-failed')
   const { token, byteLength = 0, channels = 2, sampleRate = 44100 } = start
   let worker: Worker | undefined

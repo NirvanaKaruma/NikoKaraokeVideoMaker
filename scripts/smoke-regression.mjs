@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electron from 'electron'
@@ -73,5 +81,13 @@ for (const [mode, arg = mode, expected] of cases) {
       }
     }
   }
+  // 只检查本轮独立目录。工程自测会刻意留下需要重开的外部音频和字体样本。
+  const exportDir = join(dir, 'niko-export')
+  const pending = existsSync(exportDir)
+    ? readdirSync(exportDir).filter((name) =>
+        /^(?:niko-(?:input|stream|video)|audio|decode|video)-/.test(name)
+      )
+    : []
+  assert.deepEqual(pending, [], mode + ' 遗留临时媒体文件')
   console.log('通过', mode)
 }

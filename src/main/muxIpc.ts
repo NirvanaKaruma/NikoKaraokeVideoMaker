@@ -13,6 +13,7 @@
 import { ipcMain, app } from 'electron'
 import { mkdir, open, rm, type FileHandle } from 'fs/promises'
 import { join } from 'path'
+import { trackTempVideo } from './tempVideo'
 import { IPC } from '../shared/ipc'
 
 interface MuxJob {
@@ -52,7 +53,7 @@ export function registerMuxIpc(): void {
     const jobId = crypto.randomUUID()
     const dir = await tempDir()
     const target = join(dir, 'niko-stream-' + jobId + '.mp4.part')
-    const fh = await open(target, 'w')
+    const fh = await open(target, 'wx')
     jobs.set(jobId, { jobId, target, fh, error: null })
     return { jobId }
   })
@@ -91,7 +92,7 @@ export function registerMuxIpc(): void {
     }
     try {
       await job.fh.close()
-      return { ok: true, target: job.target }
+      return { ok: true, target: trackTempVideo(job.target) }
     } catch (err) {
       await cleanupJob(job)
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
