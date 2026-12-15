@@ -1,4 +1,5 @@
 import type Konva from 'konva'
+import { PhaseTimer } from './phaseTimer'
 
 export type ExportPass = 'static' | 'visualizer' | 'full'
 
@@ -25,9 +26,9 @@ export function drawStageLayers(
     const ratio = layer.getCanvas().getPixelRatio() || 1
     ctx.drawImage(native, layer.x(), layer.y(), native.width / ratio, native.height / ratio)
     if (profileLayers) {
-      const win = window as unknown as { __nikoLayerMs?: Record<string, number[]> }
+      const win = window as unknown as { __nikoLayerMs?: Record<string, PhaseTimer> }
       const samples = (win.__nikoLayerMs ??= {})
-      ;(samples[name] ??= []).push(performance.now() - start)
+      ;(samples[name] ??= new PhaseTimer()).record(performance.now() - start)
     }
   }
 }

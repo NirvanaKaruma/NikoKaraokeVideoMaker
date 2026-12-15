@@ -119,6 +119,7 @@ const api = {
       ok: boolean
       token?: string
       path?: string
+      byteLength?: number
       sampleRate?: number
       channels?: number
       error?: string

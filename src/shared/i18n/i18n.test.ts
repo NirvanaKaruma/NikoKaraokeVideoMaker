@@ -50,7 +50,8 @@ function collectUsedKeys(): Set<string> {
       for (const m of text.matchAll(/\bt\((['"])([a-zA-Z0-9.]+)\1/g)) used.add(m[2])
     }
   }
-  walk(join(__dirname, '../../..'))
+  // 只扫描源码，避免并发导出时读取正在清理的临时文件和旧测试副本。
+  walk(join(__dirname, '../..'))
   return used
 }
 

@@ -7,129 +7,9 @@ import { AUDIO_DURATION_REJECT_SEC, audioDurationPolicy } from '@shared/audioGua
 import { placeholderBars } from '@shared/color'
 import { t } from '@shared/i18n'
 import { detectMusicStartSec } from '@shared/beatDetect'
+import { decodePcmStream, type PcmAudio } from './decodePcmStream'
 
 export type AudioStatus = 'empty' | 'loading' | 'ready' | 'error'
-
-/** Worker 解码结果：多声道（播放）+ 单声道混音（频谱分析），全部纯 typed array transfer 回传 */
-export interface WorkerDecodeResult {
-  channels: Float32Array[]
-  mono: Float32Array
-  sampleRate: number
-}
-
-/** 路径① 结果：ok = 解析成功；fail = 流式失败（error='too-long' = 0.7.0 护栏触发，禁止走兜底路径） */
-export type StreamDecodeOutcome =
-  { kind: 'ok'; result: WorkerDecodeResult } | { kind: 'fail'; error: string | null }
-
-let decodeWorkerInst: Worker | null = null
-
-/** Worker 消息统一解析：{ok, channels, mono, sampleRate} 经 transfer 回传 */
-function parseWorkerResult(e: MessageEvent): WorkerDecodeResult | null {
-  const r = e.data as {
-    ok?: boolean
-    channels?: Float32Array[]
-    mono?: Float32Array
-    sampleRate?: number
-  }
-  if (r.ok && r.channels && r.channels.length > 0 && r.mono && (r.sampleRate ?? 0) > 0) {
-    return { channels: r.channels, mono: r.mono, sampleRate: r.sampleRate ?? 0 }
-  }
-  return null
-}
-
-const PCM_READ_CHUNK_BYTES = 4 * 1024 * 1024
-
-/**
- * 路径①（P0 重构）：ffmpeg 解码（main）→ 临时 PCM 文件 → 渲染侧按 4MB 分块拉取
- * （audioDecodeRead invoke → ArrayBuffer transfer）→ Worker 拼接/拆声道/混单声道
- * （纯数据操作，零 WebAudio——实测本环境 Worker 无 AudioBuffer/OfflineAudioContext）。
- * 手写池化/pause/resume 流控已删除——截断与块边界卡顿同源（race），由构造消灭。
- * cancel：终止 Worker + main 侧 dispose（杀 ffmpeg 子进程 + 删临时文件）。
- */
-function startPcmStreamDecode(decodePath: string): {
-  promise: Promise<StreamDecodeOutcome>
-  cancel: () => void
-} {
-  let settleFn: ((r: StreamDecodeOutcome) => void) | null = null
-  const promise = new Promise<StreamDecodeOutcome>((resolve) => {
-    settleFn = resolve
-  })
-  let w: Worker | null = null
-  let settled = false
-  let token = ''
-  const done = (r: StreamDecodeOutcome): void => {
-    if (settled) return
-    settled = true
-    w?.terminate()
-    if (decodeWorkerInst === w) decodeWorkerInst = null
-    if (token) void window.api.project.audioDecodeDispose(token)
-    settleFn?.(r)
-  }
-  try {
-    decodeWorkerInst?.terminate()
-    w = new Worker(new URL('../workers/audioDecode.worker.ts', import.meta.url), {
-      type: 'module'
-    })
-    decodeWorkerInst = w
-    w.onmessage = (e: MessageEvent): void => {
-      const raw = e.data as { ok?: boolean; error?: string }
-      const parsed = parseWorkerResult(e)
-      done(parsed ? { kind: 'ok', result: parsed } : { kind: 'fail', error: raw?.error ?? null })
-    }
-    w.onerror = (): void => done({ kind: 'fail', error: null })
-    void (async () => {
-      const start = await window.api.project.audioDecodeStart(decodePath)
-      if (settled) return
-      if (!start.ok || !start.token) {
-        done({ kind: 'fail', error: start.error ?? 'start-failed' })
-        return
-      }
-      token = start.token
-      let offset = 0
-      let eof = false
-      while (!eof && !settled) {
-        const r = await window.api.project.audioDecodeRead(token, offset, PCM_READ_CHUNK_BYTES)
-        if (settled) return
-        if (!r.ok || !r.bytes) {
-          done({ kind: 'fail', error: r.error ?? 'read-failed' })
-          return
-        }
-        offset += r.bytes.byteLength
-        eof = !!r.eof
-        try {
-          w?.postMessage({ type: 'chunk', data: r.bytes }, [r.bytes])
-        } catch {
-          done({ kind: 'fail', error: 'chunk-forward-failed' })
-          return
-        }
-        // 块间让出事件循环（UI 有响应窗口；与旧 4MB 推送节奏一致）
-        await new Promise((res) => setTimeout(res, 0))
-      }
-      if (settled) return
-      try {
-        w?.postMessage({
-          type: 'finalize',
-          channels: start.channels ?? 2,
-          sampleRate: start.sampleRate ?? 44100
-        })
-      } catch {
-        done({ kind: 'fail', error: 'finalize-failed' })
-      }
-    })().catch((err: unknown) => {
-      done({ kind: 'fail', error: err instanceof Error ? err.message : String(err) })
-    })
-    return {
-      promise,
-      cancel: (): void => {
-        done({ kind: 'fail', error: 'cancelled' })
-        if (token) void window.api.project.audioDecodeCancel(token)
-      }
-    }
-  } catch {
-    done({ kind: 'fail', error: null })
-    return { promise, cancel: (): void => undefined }
-  }
-}
 
 export interface PlaybackApi {
   status: AudioStatus
@@ -155,7 +35,7 @@ export interface PlaybackApi {
 
 /**
  * 音频播放 + 频谱驱动（M3/T14）。
- * - 解码：File.arrayBuffer → AudioContext.decodeAudioData → 混单声道 → 共享频谱分析器
+ * - 解码：分块写入播放和分析缓冲，必要时使用 Web Audio 整文件解码
  * - 播放：AudioBufferSourceNode 手动控制（offset 记录实现暂停/续播/seek），播完停止
  * - 频谱：rAF 每帧 spectrumAt(currentTime) + 时间平滑；seek 后立即刷新
  */
@@ -317,7 +197,7 @@ export function useAudioPlayback(
   // 路径②（无 ffmpeg / ①失败时）：主线程 decodeAudioData（解码在 Chromium 内部异步完成）。
   useEffect(() => {
     let cancelled = false
-    let cancelDecode: (() => void) | null = null
+    const abort = new AbortController()
     // 换曲或新建时立即断开旧音源，旧时钟、分析器和上次的峰值都不能沿用。
     playingRef.current = false
     bufferRef.current = null
@@ -363,16 +243,17 @@ export function useAudioPlayback(
             setWarning(t('audio.longWarn', { mins: Math.round((durProbe ?? 0) / 60) }))
           }
         }
-        const ab = await audioFile.arrayBuffer()
-        if (cancelled) return
+        let ab: ArrayBuffer | undefined
         const ctx = ensureCtx()
         if (!ctx) throw new Error(t('playback.noWebAudio'))
-        let result: WorkerDecodeResult | null = null
+        let result: PcmAudio | null = null
         // 路径①：ffmpeg 子进程解码。拖放文件走磁盘路径；
         // 无路径来源（内存生成/粘贴）先写临时文件再交给 ffmpeg。
         let decodePath = filePath
         if (!decodePath) {
           try {
+            ab = await audioFile.arrayBuffer()
+            if (cancelled) return
             decodePath = await window.api.exportApi.saveAudio(
               ab,
               'decode-' + Date.now() + '.' + (audioFile.name.split('.').pop() ?? 'bin')
@@ -384,48 +265,29 @@ export function useAudioPlayback(
         if (cancelled) return
         if (decodePath) {
           try {
-            const s = startPcmStreamDecode(decodePath)
-            cancelDecode = s.cancel
-            const outcome = await s.promise
+            result = await decodePcmStream(decodePath, ctx, abort.signal)
+          } catch (error) {
             if (cancelled) return
-            if (outcome.kind === 'ok') {
-              result = outcome.result
-            } else if (outcome.error === 'too-long') {
-              // 护栏触发：禁止走 decodeAudioData 兜底（同样会 OOM）→ 明示拒绝
-              cancelDecode = null
-              bufferRef.current = null
-              analyzerRef.current = null
-              offsetRef.current = 0
-              setDuration(0)
-              setCurrentTime(0)
+            // 超长文件不能走整文件解码兜底。
+            if (error instanceof Error && error.message === 'too-long') {
               setStatus('error')
               setError(t('audio.tooLong', { mins: Math.round(AUDIO_DURATION_REJECT_SEC / 60) }))
               return
             }
-          } catch {
-            result = null
           }
-          cancelDecode = null
-          // 等待期间被取消（换文件/新建项目）→ 直接退出，不再跑回退路径
           if (cancelled) return
         }
         let decoded: AudioBuffer
         let mono: Float32Array
         let sampleRate: number
         if (result) {
-          // Worker 已拆好声道 + 混好单声道；主线程只 createBuffer+copy（实测 0–11ms）
-          decoded = ctx.createBuffer(
-            result.channels.length,
-            result.channels[0].length,
-            result.sampleRate
-          )
-          for (let c = 0; c < result.channels.length; c++) {
-            decoded.copyToChannel(result.channels[c] as Float32Array<ArrayBuffer>, c)
-          }
+          decoded = result.buffer
           mono = result.mono
-          sampleRate = result.sampleRate
+          sampleRate = decoded.sampleRate
         } else {
           // 路径②：最后兜底——decodeAudioData（仅无 ffmpeg / 流式失败时；异步解码不阻塞 UI）
+          ab ??= await audioFile.arrayBuffer()
+          if (cancelled) return
           decoded = await ctx.decodeAudioData(ab)
           const channels: Float32Array[] = []
           for (let c = 0; c < decoded.numberOfChannels; c++) {
@@ -469,9 +331,8 @@ export function useAudioPlayback(
     })()
     return () => {
       cancelled = true
-      // 取消在途解码：终止 Worker + 杀掉 main 侧 ffmpeg 子进程
-      //（换文件 / 新建项目时不再有空转的解码流与内存驻留）
-      cancelDecode?.()
+      // 换曲后停止读取和拆分，已启动的解码会话在 finally 中释放。
+      abort.abort()
       const src = sourceRef.current
       sourceRef.current = null
       src?.stop()

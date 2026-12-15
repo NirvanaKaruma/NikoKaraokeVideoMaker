@@ -1,3 +1,4 @@
+import type { PhaseTimer } from '../export/phaseTimer'
 import { defaultCanvasFxConfig } from '@shared/layout'
 import { customFontFamily } from '../hooks/useCustomFont'
 import type { SmokeContext } from './useSmoke'
@@ -187,15 +188,13 @@ export function installExportSmoke({
     const fxDone = await runExportOnce()
     results.push({ ...fxDone, resolution: fxRes + '+fx' })
     // P1a 数据：逐 Layer 耗时（p50/p95；复合画布 wind 收集）
-    const win2 = window as unknown as { __nikoLayerMs?: Record<string, number[]> }
+    const win2 = window as unknown as { __nikoLayerMs?: Record<string, PhaseTimer> }
     const layerMs = win2.__nikoLayerMs
     if (layerMs && fxDone.phase === 'done') {
       const stats: Record<string, { p50: number; p95: number }> = {}
-      for (const [ln, arr] of Object.entries(layerMs)) {
-        const s = [...arr].sort((a, b) => a - b)
-        const pct = (p: number): number =>
-          Math.round(s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))] * 10) / 10
-        stats[ln] = { p50: pct(50), p95: pct(95) }
+      for (const [name, timer] of Object.entries(layerMs)) {
+        const { p50, p95 } = timer.stats()
+        stats[name] = { p50, p95 }
       }
       ;(results[results.length - 1] as { layerMs?: unknown }).layerMs = stats
     }

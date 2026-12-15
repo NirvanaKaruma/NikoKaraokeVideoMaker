@@ -6,7 +6,7 @@
  * - > AUDIO_DURATION_WARN_SEC（40min）→ 警告提示（仍可导入）
  * - > AUDIO_DURATION_REJECT_SEC（60min）→ 拒绝导入并明示原因（导入前先用
  *   ffmpeg -i 探测容器头时长，不解码）
- * - Worker 流式累计设硬上限（防御层：探测失败/缺失时兜底防 OOM）
+ * - 分配播放缓冲前检查解码文件大小（防御层：探测失败/缺失时兜底防 OOM）
  */
 
 /** 警告阈值：超过 40 分钟提示（内存占用较高） */
@@ -26,6 +26,6 @@ export function audioDurationPolicy(durationSec: number): AudioDurationPolicy {
   return 'ok'
 }
 
-/** Worker 流式解码累计字节硬上限（防御层）：按最坏情况 48kHz 立体声 f32 计，
- * 达到即中止（清空已收块 + 报 too-long），防止探测失败时内存仍线性增长。 */
+/** PCM 解码字节硬上限（防御层）：按最坏情况 48kHz 立体声 f32 计，
+ * 超过即中止（分配前报 too-long），防止探测失败时内存仍线性增长。 */
 export const MAX_DECODE_STREAM_BYTES = AUDIO_DURATION_REJECT_SEC * 48000 * 2 * 4

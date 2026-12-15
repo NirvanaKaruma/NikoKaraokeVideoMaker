@@ -14,6 +14,8 @@ import type { SmoothFxState } from '@shared/fx'
 import { frameBars, drawFrameOverlay } from '@shared/frameAudio'
 import type { ExportStageHandle } from '../components/ExportStageHost'
 import { t } from '@shared/i18n'
+import { PhaseTimer, type PhaseStat } from './phaseTimer'
+export type { PhaseStat } from './phaseTimer'
 
 export type ExportPhase =
   'idle' | 'preparing' | 'encoding' | 'merging' | 'done' | 'error' | 'cancelled'
@@ -101,15 +103,6 @@ async function pickEncoderConfig(
     }
   }
   return null
-}
-
-/** 让出事件循环：用 MessageChannel（宏任务），隐藏窗口不会被 Chromium 节流（setTimeout 会被节流到分钟级） */
-function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => {
-    const mc = new MessageChannel()
-    mc.port1.onmessage = () => resolve()
-    mc.port2.postMessage(0)
-  })
 }
 
 /** 按指定硬件模式编码 30 帧纯色画面，返回 ms/帧（不可用返回 null） */
@@ -223,12 +216,6 @@ export interface ExportVideoResult {
   metrics?: ExportFrameMetrics
 }
 
-/** 单阶段统计：p50/p95/avg（毫秒） */
-export interface PhaseStat {
-  p50: number
-  p95: number
-  avg: number
-}
 export interface ExportFrameMetrics {
   frames: number
   fpsActual: number
@@ -243,20 +230,6 @@ export interface ExportFrameMetrics {
   mux: PhaseStat
   yield: PhaseStat
   frame: PhaseStat
-}
-
-function percentile(sorted: number[], p: number): number {
-  if (sorted.length === 0) return 0
-  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((p / 100) * sorted.length)))
-  return sorted[idx]
-}
-function phaseStat(ms: number[]): PhaseStat {
-  const s = [...ms].sort((a, b) => a - b)
-  return {
-    p50: Math.round(percentile(s, 50) * 10) / 10,
-    p95: Math.round(percentile(s, 95) * 10) / 10,
-    avg: Math.round((ms.reduce((a, b) => a + b, 0) / Math.max(1, ms.length)) * 10) / 10
-  }
 }
 
 /**
@@ -321,7 +294,7 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
     output: (chunk, meta) => {
       const t0 = performance.now()
       muxer.addVideoChunk(chunk, meta)
-      muxMs.push(performance.now() - t0)
+      muxMs.record(performance.now() - t0)
     },
     error: (e) => {
       encoderError = e instanceof Error ? e : new Error(String(e))
@@ -353,21 +326,24 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
   }
   const fxState: SmoothFxState = { prev: null, peak: null }
   const beatsAt = (u: number): number => beatTimeAt(layout, u)
-  const frameMs: number[] = []
-  // ETA 持久显示（修复"预计还需"几乎看不到）：once 计算后持续使用——原实现每帧重置 message
-  // 为 t('exporter.encoding')，ETA 只在 %15 帧拼入、下帧又被覆盖，15 帧中仅 1 帧可见
   let etaMsg: string | null = null
   let etaRollAvg = 0
-  // P1a 计量：单阶段计时数组（resolve=布局解析+提交 / draw=渲染合成 / transfer=VideoFrame+encode /
-  // encodeWait=编码器背压等待 / mux=写盘回调 / yield=让出事件循环）
-  const resolveMs: number[] = []
-  const drawMs: number[] = []
-  const drawStageMs: number[] = []
-  const drawFxMs: number[] = []
-  const transferMs: number[] = []
-  const encodeWaitMs: number[] = []
-  const muxMs: number[] = []
-  const yieldMs: number[] = []
+  const frameMs = new PhaseTimer()
+  const resolveMs = new PhaseTimer()
+  const drawMs = new PhaseTimer()
+  const drawStageMs = new PhaseTimer()
+  const drawFxMs = new PhaseTimer()
+  const transferMs = new PhaseTimer()
+  const encodeWaitMs = new PhaseTimer()
+  const muxMs = new PhaseTimer()
+  const yieldMs = new PhaseTimer()
+  // 整次导出串行复用一对端口，不在每两帧分配新通道。
+  const channel = new MessageChannel()
+  const yieldToEventLoop = (): Promise<void> =>
+    new Promise((resolve) => {
+      channel.port1.onmessage = () => resolve()
+      channel.port2.postMessage(0)
+    })
   const totalT0 = performance.now()
   let lastDlKey = '' // T7 差异门控：最近一次提交到导出场景的布局快照键
 
@@ -382,7 +358,6 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
   try {
     for (let i = 0; i < totalFrames; i++) {
       if (signal.aborted) {
-        if (diskSink) void diskSink.cancel()
         return { buffer: null, streamPath: null }
       }
       const f0 = performance.now()
@@ -398,18 +373,18 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
           lastDlKey = key
         }
       }
-      resolveMs.push(performance.now() - tResolve0)
+      resolveMs.record(performance.now() - tResolve0)
       if (analyzer) stage.setBars(frameBars(analyzer, resolved.visualizer, audioT, fxState))
       stage.setFrame(tSec, dynamic)
       const tDraw0 = performance.now()
       ctx.clearRect(0, 0, resolution.width, resolution.height)
       if (staticCanvas) ctx.drawImage(staticCanvas, 0, 0)
       stage.draw(ctx, dynamic ? 'full' : 'visualizer')
-      drawStageMs.push(performance.now() - tDraw0)
+      drawStageMs.record(performance.now() - tDraw0)
       const tFx0 = performance.now()
       drawFrameOverlay(ctx, resolved, analyzer, audioT, beatsAt)
-      drawFxMs.push(performance.now() - tFx0)
-      drawMs.push(performance.now() - tDraw0)
+      drawFxMs.record(performance.now() - tFx0)
+      drawMs.record(performance.now() - tDraw0)
       // 1.0.0 T7b 背压①：编码器排队 ≤2（4K RGBA≈30MB/帧，防原始帧队列 OOM）
       const tWait0 = performance.now()
       while (encoder.encodeQueueSize > 2) {
@@ -424,26 +399,27 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
       // 1.0.0 T7b 背压③：流式积压 ≤ 2 块 = 8MB → 慢盘写回压编码
       if (diskSink) await diskSink.throttle(STREAM_CHUNK_BYTES * 2)
       if (diskError) throw diskError
-      encodeWaitMs.push(performance.now() - tWait0)
+      encodeWaitMs.record(performance.now() - tWait0)
       const tXfer0 = performance.now()
       const frame = new VideoFrame(compose, {
         timestamp: Math.round((i * 1_000_000) / fps),
         duration: Math.round(1_000_000 / fps)
       })
-      encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 })
-      frame.close()
+      try {
+        encoder.encode(frame, { keyFrame: i % (fps * 2) === 0 })
+      } finally {
+        frame.close()
+      }
       if (encoderError) throw encoderError
-      transferMs.push(performance.now() - tXfer0)
-      frameMs.push(performance.now() - f0)
+      transferMs.record(performance.now() - tXfer0)
+      frameMs.record(performance.now() - f0)
       // ETA 持久化：首次出现后持续携带（onProgress 每帧渲染 UI——原实现 message 每帧重置为
       // 「正在生成视频…」，ETA 只在 15 帧中 1 帧拼入、下帧被覆盖 → 用户几乎看不到）
       if (etaMsg == null) etaMsg = t('exporter.encoding')
       let eta: string | null = null
       if ((i + 1) % 15 === 0) {
         // 滚动均耗时（平均，O(n) 每 15 帧一次可接受）→ 剩余时间估算（预计还需 mm:ss）
-        let frameSum = 0
-        for (const v of frameMs) frameSum += v
-        const avg = frameMs.length > 0 ? frameSum / frameMs.length : 0
+        const avg = frameMs.average
         etaRollAvg = avg
         const percent = Math.round(((i + 1) / totalFrames) * 100)
         etaMsg = t('exporter.encodingProgress', { p: percent, ms: Math.round(avg) })
@@ -476,7 +452,7 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
       if (i % 2 === 1) {
         const tYield0 = performance.now()
         await yieldToEventLoop()
-        yieldMs.push(performance.now() - tYield0)
+        yieldMs.record(performance.now() - tYield0)
       }
     }
     const totalMs = performance.now() - totalT0
@@ -484,15 +460,15 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
     const metrics: ExportFrameMetrics = {
       frames: totalFrames,
       fpsActual: Math.round((totalFrames / Math.max(0.001, totalMs / 1000)) * 10) / 10,
-      resolve: phaseStat(resolveMs),
-      draw: phaseStat(drawMs),
-      drawStage: phaseStat(drawStageMs),
-      drawFx: phaseStat(drawFxMs),
-      transfer: phaseStat(transferMs),
-      encodeWait: phaseStat(encodeWaitMs),
-      mux: phaseStat(muxMs),
-      yield: phaseStat(yieldMs),
-      frame: phaseStat(frameMs)
+      resolve: resolveMs.stats(),
+      draw: drawMs.stats(),
+      drawStage: drawStageMs.stats(),
+      drawFx: drawFxMs.stats(),
+      transfer: transferMs.stats(),
+      encodeWait: encodeWaitMs.stats(),
+      mux: muxMs.stats(),
+      yield: yieldMs.stats(),
+      frame: frameMs.stats()
     }
     console.log(
       '[export-metrics]',
@@ -516,6 +492,10 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
     }
     return { buffer: (muxer.target as ArrayBufferTarget).buffer, streamPath: null, metrics }
   } finally {
+    channel.port1.close()
+    channel.port2.close()
+    compose.width = 0
+    if (staticCanvas) staticCanvas.width = 0
     // 失败/取消：主进程摧毁流并删临时文件；成功路径 job 已删除（cancel 幂等）
     if (diskSink) void diskSink.cancel()
     try {

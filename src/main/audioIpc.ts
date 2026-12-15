@@ -37,17 +37,15 @@ async function startAudioDecode(
   ok: boolean
   token?: string
   path?: string
+  byteLength?: number
   sampleRate?: number
   channels?: number
   error?: string
 }> {
   const ff = await getFFmpegPath()
   if (!ff) return { ok: false, error: 'no-ffmpeg' }
-  // 新请求 kill 旧请求
-  for (const [tok, s] of audioDecodeSessions) {
-    if (s.proc) s.proc.kill()
-    audioDecodeSessions.delete(tok)
-  }
+  // 新会话开始前也要释放旧文件句柄，否则正在分块读取的临时文件会留在磁盘。
+  await Promise.all(Array.from(audioDecodeSessions.keys(), disposeAudioDecode))
   const token = sender.sender.id + '-' + Date.now()
   const tmpPath = pcmTempPath(token)
   const session: AudioDecodeSession = {
@@ -109,6 +107,7 @@ async function startAudioDecode(
       ok: true,
       token,
       path: tmpPath,
+      byteLength: session.size,
       sampleRate: session.sampleRate,
       channels: session.channels
     }
@@ -132,13 +131,16 @@ async function readPcmChunk(
     const fh = s.fh ?? (s.fh = await fs.open(s.tmpPath, 'r'))
     const want = Math.max(0, Math.min(PCM_CHUNK_BYTES, length, s.size - offset))
     if (want <= 0) return { ok: true, bytes: new ArrayBuffer(0), eof: true }
-    const buf = Buffer.allocUnsafe(want)
-    const { bytesRead } = await fh.read(buf, 0, want, offset)
-    return {
-      ok: true,
-      bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + bytesRead),
-      eof: offset + bytesRead >= s.size
+    const bytes = new ArrayBuffer(want)
+    const buf = new Uint8Array(bytes)
+    // 短读不能拆散一个交错声道帧。常规路径只分配一次，直接交给 IPC。
+    let used = 0
+    while (used < want) {
+      const { bytesRead } = await fh.read(buf, used, want - used, offset + used)
+      if (!bytesRead) return { ok: false, error: 'incomplete-pcm' }
+      used += bytesRead
     }
+    return { ok: true, bytes, eof: offset + used >= s.size }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }

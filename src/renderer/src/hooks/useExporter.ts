@@ -104,6 +104,8 @@ export function useExporter(args: UseExporterArgs): {
                   : undefined
             })
         })
+        // 合并只需要编码文件，先卸载大画布。
+        setStageRequest(null)
         if (result.metrics) update({ metrics: result.metrics })
         if (!result.buffer && !result.streamPath) {
           update({ phase: 'cancelled', message: t('exporter.exportCancelled') })
