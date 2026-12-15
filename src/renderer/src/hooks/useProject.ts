@@ -1366,3 +1366,5 @@ export function useProject(): {
     applyProjectFile
   }
 }
+
+export type ProjectController = ReturnType<typeof useProject>
