@@ -255,8 +255,7 @@ export const jp = {
     checkNow: '今すぐ確認',
     checking: '確認中…',
     newVersion: '新しいバージョンがあります',
-    descNewVersion:
-      '新しいビルドが利用可能。ポータブル exe をダウンロード（SHA-256 検証後、自己置換）。',
+    descNewVersion: 'ダウンロード後に SHA-256 を検証します。',
     versionLine: '{cur} → {latest}',
     download: 'アップデートをダウンロード',
     downloading: 'ダウンロード中… {p}%',
@@ -264,7 +263,10 @@ export const jp = {
     downloadFailed:
       'ダウンロードまたは検証に失敗しました。再試行してください（ネットワーク/整合性）。',
     readyApply: 'アップデート準備完了',
-    descReadyApply: '「適用」をクリック：プロジェクト保存 → 終了 → exe 置換 → 新ビルドで再起動。',
+    descReadyApply:
+      'プロジェクトを保存して終了します。ポータブル版は再起動し、インストール版はセットアップを開きます。',
+    notSaved: '書き出しが終わってからプロジェクトを保存し、再試行してください。',
+    applyFailed: '更新できませんでした。GitHub Releases から手動で更新してください。',
     applyNow: '適用',
     upToDate: '最新です（v{v}）',
     checkFailed: 'アップデート確認に失敗'

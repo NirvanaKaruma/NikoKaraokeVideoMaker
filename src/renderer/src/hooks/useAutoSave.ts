@@ -27,7 +27,8 @@ export function useAutoSave(
 }
 /** 窗口关闭时，只有写盘成功且没有后续编辑才允许退出。 */
 export function useCloseGuard(
-  projectRef: RefObject<Pick<ProjectController, 'dirty' | 'saveProject'>>
+  projectRef: RefObject<Pick<ProjectController, 'dirty' | 'saveProject'>>,
+  exporter: RefObject<Pick<ExporterState, 'phase'>>
 ): void {
   useEffect(() => {
     window.__isDirty = () => projectRef.current.dirty
@@ -35,9 +36,19 @@ export function useCloseGuard(
       const ok = await projectRef.current.saveProject()
       return ok && !projectRef.current.dirty
     }
+    const exporting = (): boolean =>
+      ['preparing', 'encoding', 'merging'].includes(exporter.current.phase)
+    window.__canUpdate = () => !exporting() && !projectRef.current.dirty
+    window.__prepareUpdate = async () => {
+      if (exporting()) return false
+      if (!projectRef.current.dirty) return true
+      return (await window.__saveAndClose?.()) === true
+    }
     return () => {
+      delete window.__prepareUpdate
+      delete window.__canUpdate
       delete window.__isDirty
       delete window.__saveAndClose
     }
-  }, [projectRef])
+  }, [projectRef, exporter])
 }

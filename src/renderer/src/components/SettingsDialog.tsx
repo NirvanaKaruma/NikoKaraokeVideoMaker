@@ -1,3 +1,4 @@
+import { version } from '../../../../package.json'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FfmpegStatusReport } from '@shared/ffmpeg'
 import { SUPPORTED_LOCALES, type Locale } from '@shared/i18n'
@@ -70,11 +71,13 @@ function SettingsRow({
   icon,
   labelKey,
   descKey,
+  descParams,
   children
 }: {
   icon: string
   labelKey: string
   descKey?: string
+  descParams?: Record<string, string>
   children?: React.ReactNode
 }): React.JSX.Element {
   const { t } = useLocale()
@@ -86,7 +89,7 @@ function SettingsRow({
         </span>
         <div className="settings-row-text">
           <span className="settings-row-label">{t(labelKey)}</span>
-          {descKey && <span className="settings-row-desc">{t(descKey)}</span>}
+          {descKey && <span className="settings-row-desc">{t(descKey, descParams)}</span>}
         </div>
       </div>
       <div className="settings-row-ctl">{children}</div>
@@ -105,11 +108,12 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
   const [diagRunning, setDiagRunning] = useState(false)
   // 录键状态：正在改绑的 action（null = 未在录）
   const [recording, setRecording] = useState<ShortcutAction | null>(null)
-  // 自更新状态（1.0.0）：check 结果 / 下载进度 / 就绪的安装包路径
+  // 自更新状态（1.0.0）：check 结果 / 下载进度 / 更新就绪标志
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null)
   const [updateBusy, setUpdateBusy] = useState(false)
   const [dlProgress, setDlProgress] = useState<DownloadProgress | null>(null)
-  const [dlPath, setDlPath] = useState<string | null>(null)
+  const [downloaded, setDownloaded] = useState(false)
+  const [updateError, setUpdateError] = useState('')
   /** 录键提交回调（ref 化：hooks 顺序稳定；keyup 时读最新 prefs 不触发重渲染依赖） */
   const prefsRef = useRef(prefs)
   useEffect(() => {
@@ -166,34 +170,31 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
 
   if (!open) return null
 
-  // ── 自更新动作（1.0.0）──
-  const doCheck = async (): Promise<void> => {
+  const runUpdate = async (action: 'check' | 'download' | 'apply'): Promise<void> => {
+    if (updateBusy) return
     setUpdateBusy(true)
+    setUpdateError('')
+    setDlProgress(null)
     try {
-      const r = await window.api.updater.check()
-      setUpdateInfo(r)
+      if (action === 'check') {
+        setDownloaded(false)
+        setUpdateInfo(null)
+        setUpdateInfo(await window.api.updater.check())
+        return
+      }
+      const result = await window.api.updater[action]()
+      if (result.error === 'not-saved') {
+        setUpdateError('updater.notSaved')
+        return
+      }
+      setDownloaded(result.ok)
+      if (!result.ok)
+        setUpdateError(action === 'apply' ? 'updater.applyFailed' : 'updater.downloadFailed')
+    } catch {
+      setDownloaded(false)
+      setUpdateError('updater.' + action + 'Failed')
     } finally {
       setUpdateBusy(false)
-    }
-  }
-  const doDownload = async (): Promise<void> => {
-    if (!updateInfo?.downloadUrl) return
-    setDlProgress(null)
-    setDlPath(null)
-    const jobId = 'dl-' + Date.now()
-    const r = await window.api.updater.download(
-      jobId,
-      updateInfo.downloadUrl,
-      updateInfo.sha256 ?? null
-    )
-    if (r.ok && r.path) setDlPath(r.path)
-    else if (r.error) setDlProgress({ phase: 'error', percent: 0, receivedBytes: 0, totalBytes: 0 })
-  }
-  const doApply = async (): Promise<void> => {
-    if (!dlPath) return
-    const r = await window.api.updater.apply(dlPath)
-    if (!r.ok && r.error) {
-      setDlProgress({ phase: 'error', percent: 0, receivedBytes: 0, totalBytes: 0 })
     }
   }
 
@@ -456,16 +457,21 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
                 <h2>{t('settings.secAbout')}</h2>
                 <p className="panel-note">{t('settings.aboutText')}</p>
 
-                {/* 1.0.0 自更新：检查 → 下载（进度+校验）→ portable 自替换 */}
-                <SettingsRow icon="🔄" labelKey="updater.title" descKey="updater.descCheck">
+                {/* 1.0.0 自更新：检查 → 下载（进度+校验）→ 应用更新 */}
+                <SettingsRow
+                  icon="🔄"
+                  labelKey="updater.title"
+                  descKey="updater.descCheck"
+                  descParams={{ cur: version }}
+                >
                   <div className="updater-ctl">
                     <button
                       type="button"
                       className="mini-btn"
-                      onClick={() => void doCheck()}
+                      onClick={() => void runUpdate('check')}
                       disabled={updateBusy}
                     >
-                      {updateBusy ? t('updater.checking') : t('updater.checkNow')}
+                      {updateBusy && !updateInfo ? t('updater.checking') : t('updater.checkNow')}
                     </button>
                   </div>
                 </SettingsRow>
@@ -483,14 +489,12 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
                           latest: updateInfo.latest
                         })}
                       </span>
-                      {!dlPath && updateInfo.downloadUrl && (
+                      {!downloaded && updateInfo.downloadUrl && (
                         <button
                           type="button"
                           className="mini-btn"
-                          onClick={() => void doDownload()}
-                          disabled={
-                            dlProgress?.phase === 'downloading' || dlProgress?.phase === 'verifying'
-                          }
+                          onClick={() => void runUpdate('download')}
+                          disabled={updateBusy}
                         >
                           {t('updater.download')}
                         </button>
@@ -518,19 +522,22 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
                 {dlProgress && dlProgress.phase === 'verifying' && (
                   <p className="panel-note">{t('updater.verifying')}</p>
                 )}
-                {dlProgress && dlProgress.phase === 'error' && (
-                  <p className="field-error">{t('updater.downloadFailed')}</p>
-                )}
+                {updateError && <p className="field-error">{t(updateError)}</p>}
 
                 {/* 已下载 → 应用更新 */}
-                {dlPath != null && (
+                {downloaded && (
                   <SettingsRow
                     icon="🔧"
                     labelKey="updater.readyApply"
                     descKey="updater.descReadyApply"
                   >
                     <div className="updater-ctl">
-                      <button type="button" className="btn" onClick={() => void doApply()}>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={updateBusy}
+                        onClick={() => void runUpdate('apply')}
+                      >
                         {t('updater.applyNow')}
                       </button>
                     </div>
@@ -539,7 +546,7 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
 
                 {/* 已是最新 / 有更新但无资产 */}
                 {updateInfo && !updateInfo.hasUpdate && !updateInfo.error && (
-                  <p className="panel-note">✓ {t('updater.upToDate', { v: updateInfo.latest })}</p>
+                  <p className="panel-note">✓ {t('updater.upToDate', { v: updateInfo.current })}</p>
                 )}
                 {updateInfo && updateInfo.error && (
                   <p className="field-error">

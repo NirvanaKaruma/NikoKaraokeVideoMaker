@@ -64,7 +64,7 @@ function App(): React.JSX.Element {
 
   useEditorShortcuts(matchAction, projectRef, pbRef, setExportOpen)
   useAutoSave(prefsReady, prefs.autoSave, projectRef, exporterStateRef)
-  useCloseGuard(projectRef)
+  useCloseGuard(projectRef, exporterStateRef)
   const dialogActions = { setExportOpen, setHelpOpen, setSettingsOpen }
   return (
     <div className="app-shell">

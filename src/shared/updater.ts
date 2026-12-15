@@ -53,13 +53,16 @@ export function compareVersions(a: string, b: string): number {
   return 0
 }
 
-/** 从 release JSON 选平台匹配资产（portable exe 优先；无则 setup.exe） */
+export type WindowsPackage = 'portable' | 'setup'
+
+/** 已知当前安装方式时严格匹配，避免把安装版主程序替换成便携启动器。 */
 export function pickAsset(
-  assets: { name: string; browser_download_url: string; size?: number; digest?: string }[]
+  assets: { name: string; browser_download_url: string; size?: number; digest?: string }[],
+  kind?: WindowsPackage
 ): { name: string; url: string; size?: number; sha256?: string } | null {
   const p = assets.find((a) => a.browser_download_url && /-portable\.exe$/i.test(a.name))
   const s = assets.find((a) => a.browser_download_url && /-setup\.exe$/i.test(a.name))
-  const a = p ?? s
+  const a = kind === 'setup' ? s : kind === 'portable' ? p : (p ?? s)
   if (!a) return null
   return {
     name: a.name,
@@ -76,9 +79,10 @@ export function parseRelease(
     body?: string | null
     assets?: { name: string; browser_download_url: string; size?: number; digest?: string }[]
   } | null,
-  current: string
+  current: string,
+  kind?: WindowsPackage
 ): UpdateCheckResult {
-  if (!resp || !resp.tag_name) {
+  if (!resp || !/^v\d+\.\d+\.\d+$/.test(resp.tag_name)) {
     return { ok: false, current, latest: current, hasUpdate: false, error: 'parse-failed' }
   }
   const latest = String(resp.tag_name).replace(/^v/i, '')
@@ -86,7 +90,7 @@ export function parseRelease(
   if (!hasUpdate) {
     return { ok: true, current, latest, hasUpdate: false }
   }
-  const asset = pickAsset(resp.assets ?? [])
+  const asset = pickAsset(resp.assets ?? [], kind)
   if (!asset) {
     // 有版本但无匹配资产：仍提示更新，只是不能一键下载
     return {

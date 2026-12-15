@@ -38,18 +38,13 @@ const api = {
       ipcRenderer.invoke(IPC.appPrefsSet, patch)
   },
 
-  /** 自更新（1.0.0）：GitHub 检测 + 下载 + portable 自替换 */
+  /** 更新包来源、校验值和文件路径均由主进程管理 */
   updater: {
     check: (): Promise<import('../shared/updater').UpdateCheckResult> =>
       ipcRenderer.invoke(IPC.updaterCheck),
-    download: (
-      jobId: string,
-      url: string,
-      sha256?: string | null
-    ): Promise<{ ok: boolean; path?: string; error?: string }> =>
-      ipcRenderer.invoke(IPC.updaterDownload, jobId, url, sha256 ?? null),
-    apply: (path: string): Promise<{ ok: boolean; error?: string }> =>
-      ipcRenderer.invoke(IPC.updaterApply, path),
+    download: (): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke(IPC.updaterDownload),
+    apply: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.updaterApply),
     onDownloadProgress: (
       cb: (p: import('../shared/updater').DownloadProgress) => void
     ): (() => void) => {

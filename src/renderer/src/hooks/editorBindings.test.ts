@@ -17,7 +17,7 @@ const onExport = vi.fn()
 let root: ReturnType<typeof KonvaRenderer.createContainer>
 function Host({ ready, enabled }: { ready: boolean; enabled: boolean }): null {
   useAutoSave(ready, { enabled, intervalMin: 1 }, projectRef, exporter)
-  useCloseGuard(projectRef)
+  useCloseGuard(projectRef, exporter)
   useEditorShortcuts(
     (key, action) => matchesShortcut(key, DEFAULT_SHORTCUTS[action]),
     projectRef,
@@ -125,4 +125,29 @@ it('关闭时保存失败或仍有新修改均拦截，卸载移除关闭守卫'
   await unmount()
   expect(window.__isDirty).toBeUndefined()
   expect(window.__saveAndClose).toBeUndefined()
+})
+
+it('应用更新要先保存成功，导出期间或保存取消时留在编辑器', async () => {
+  projectRef.current.dirty = true
+  for (const phase of ['preparing', 'encoding', 'merging'] as const) {
+    exporter.current.phase = phase
+    expect(await window.__prepareUpdate?.()).toBe(false)
+    expect(window.__canUpdate?.()).toBe(false)
+  }
+  expect(saveProject).not.toHaveBeenCalled()
+  exporter.current.phase = 'idle'
+  saveProject.mockResolvedValueOnce(false)
+  expect(await window.__prepareUpdate?.()).toBe(false)
+  saveProject.mockImplementationOnce(async () => {
+    projectRef.current.dirty = false
+    return true
+  })
+  expect(await window.__prepareUpdate?.()).toBe(true)
+  expect(window.__canUpdate?.()).toBe(true)
+  projectRef.current.dirty = true
+  expect(window.__canUpdate?.()).toBe(false)
+  projectRef.current.dirty = false
+  await unmount()
+  expect(window.__prepareUpdate).toBeUndefined()
+  expect(window.__canUpdate).toBeUndefined()
 })

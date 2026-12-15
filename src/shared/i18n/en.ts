@@ -252,15 +252,17 @@ export const en = {
     checkNow: 'Check now',
     checking: 'Checking…',
     newVersion: 'New version available',
-    descNewVersion:
-      'A new build is ready — download the portable exe (SHA-256 verified, self-replace).',
+    descNewVersion: 'The download will be verified with SHA-256.',
     versionLine: '{cur} → {latest}',
     download: 'Download update',
     downloading: 'Downloading… {p}%',
     verifying: 'Verifying SHA-256…',
     downloadFailed: 'Download or verification failed. Please retry (network/integrity).',
     readyApply: 'Update ready',
-    descReadyApply: 'Click "Apply update": save project → exit → replace exe → relaunch new build.',
+    descReadyApply:
+      'Save your project and exit. The portable app restarts automatically. The installed app opens the setup wizard.',
+    notSaved: 'Finish exporting and save your project before retrying.',
+    applyFailed: 'Could not apply the update. Upgrade manually from GitHub Releases.',
     applyNow: 'Apply update',
     upToDate: 'Already up to date (v{v})',
     checkFailed: 'Update check failed'

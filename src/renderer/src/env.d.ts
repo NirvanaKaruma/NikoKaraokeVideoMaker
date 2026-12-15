@@ -22,6 +22,8 @@ interface Window {
   __runVisualChecks?: () => VisualCheckReport | Promise<VisualCheckReport>
   __runAudioSmoke?: () => Promise<VisualCheckReport>
   /** 关闭前未保存确认（main 窗口 close 事件调用） */
+  __prepareUpdate?: () => Promise<boolean>
+  __canUpdate?: () => boolean
   __isDirty?: () => boolean
   __saveAndClose?: () => Promise<boolean>
   /** 仅 --smoke-visual：资产加载诊断 */
