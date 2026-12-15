@@ -21,7 +21,8 @@ export function installExportSmoke({
     }[] = []
     const cover = await makeSyntheticCoverFile()
     if (cover) project.setCoverFile(cover)
-    project.setAudioFile(makeTwoToneWavFile(durationSec, 44100))
+    const sampleRate = resolutions[0] === 'boundary' ? 96000 : 44100
+    project.setAudioFile(makeTwoToneWavFile(durationSec, sampleRate))
     const t0 = Date.now()
     while (pbRef.current.status !== 'ready' && Date.now() - t0 < 15000) {
       await sleep(150)
@@ -110,6 +111,24 @@ export function installExportSmoke({
         outputPath: st.outputPath ?? '',
         metrics: st.metrics ?? undefined
       }
+    }
+    if (resolutions[0] === 'boundary') {
+      // 非整帧音频需要核对混流后的实际帧数，覆盖原声、淡出及带前导的两种帧率。
+      for (const [fps, leadMs, fadeOutSec] of [
+        [30, 0, 0],
+        [60, 0, 0.4],
+        [30, 317, 0.4],
+        [60, 317, 0.4]
+      ] as const) {
+        const name = 'tail-' + fps + '-' + leadMs
+        project.updateText('songTitle', { text: name })
+        project.updateAudioEngine({ leadMs, fadeInSec: fadeOutSec ? 0.2 : 0, fadeOutSec })
+        project.updateExport({ resolutionId: '720p', fps })
+        const done = await runExportOnce()
+        results.push({ ...done, resolution: name })
+        if (done.phase !== 'done') return { ok: false, results }
+      }
+      return { ok: true, results }
     }
     if (resolutions[0] === 'stability') {
       const { runStabilityExports } = await import('./stabilitySmoke')

@@ -29,9 +29,11 @@ const cases = [
   ['probe'],
   ['bench'],
   ['stability', 'export=stability@3', ['static', 'motion']],
+  ['boundary', 'export=boundary@2.453', ['tail-30-0', 'tail-60-0', 'tail-30-317', 'tail-60-317']],
   ['resolution', 'export=720p,1080p,4k@8', ['720p', '1080p', '4k', '1080p+fx', '720p+af']]
 ]
 
+let ffmpeg
 for (const [mode, arg = mode, expected] of cases) {
   const dir = join(run, mode)
   mkdirSync(dir)
@@ -67,18 +69,59 @@ for (const [mode, arg = mode, expected] of cases) {
   } else {
     const kind = arg.split('=')[0]
     const report = JSON.parse(readFileSync(join(dir, 'smoke-' + kind + '-report.json'), 'utf8'))
-    if (kind === 'detect') assert.ok(report.effective.available, '请确认系统可用的 FFmpeg')
-    else if (kind === 'bench') assert.ok(report.verdict)
+    if (kind === 'detect') {
+      assert.ok(report.effective.available, '请确认系统可用的 FFmpeg')
+      ffmpeg = report.effective.path
+    } else if (kind === 'bench') assert.ok(report.verdict)
     else assert.equal(report.ok, true, mode + ' 断言未通过')
     if (kind === 'export') {
       assert.deepEqual(
         report.results.map((entry) => entry.resolution),
         expected
       )
+      const frames = []
       for (const entry of report.results) {
         assert.equal(entry.phase, 'done')
         assert.ok(statSync(entry.outputPath).size > 0)
+        // 对最终 MP4 解码计数，编码器统计无法反映混流时丢失的末帧。
+        const file = entry.outputPath
+        const decode = spawnSync(
+          ffmpeg,
+          [
+            '-v',
+            'error',
+            '-xerror',
+            '-i',
+            file,
+            '-map',
+            '0:v:0',
+            '-fps_mode',
+            'passthrough',
+            '-progress',
+            'pipe:1',
+            '-nostats',
+            '-f',
+            'null',
+            '-'
+          ],
+          { encoding: 'utf8', windowsHide: true, timeout: 120000 }
+        )
+        if (decode.error) throw decode.error
+        assert.equal(decode.status, 0, file + ' 解码失败 ' + decode.stderr)
+        assert.match(decode.stdout, /progress=end/)
+        const actual = Number([...decode.stdout.matchAll(/^frame=(\d+)/gm)].at(-1)?.[1])
+        const encoded = entry.metrics.frames
+        const expectedFrames =
+          mode === 'boundary'
+            ? { 'tail-30-0': 74, 'tail-60-0': 147, 'tail-30-317': 83, 'tail-60-317': 166 }[
+                entry.resolution
+              ]
+            : encoded
+        frames.push({ resolution: entry.resolution, encoded, actual, expected: expectedFrames })
+        assert.equal(actual, expectedFrames, entry.resolution + ' 混流后视频帧数异常')
+        assert.equal(actual, encoded, entry.resolution + ' 编码与成片帧数不一致')
       }
+      writeFileSync(join(dir, 'frames.json'), JSON.stringify(frames, null, 2))
     }
   }
   // 只检查本轮独立目录。工程自测会刻意留下需要重开的外部音频和字体样本。
@@ -88,6 +131,9 @@ for (const [mode, arg = mode, expected] of cases) {
         /^(?:niko-(?:input|stream|video)|audio|decode|video)-/.test(name)
       )
     : []
+  const outputs = join(dir, 'TEST-ARTIFACTS')
+  if (existsSync(outputs))
+    pending.push(...readdirSync(outputs).filter((name) => name.startsWith('.niko-')))
   assert.deepEqual(pending, [], mode + ' 遗留临时媒体文件')
   console.log('通过', mode)
 }

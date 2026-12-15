@@ -126,7 +126,7 @@ async function mergeMedia(
         '-b:a',
         '192k',
         ...(audioFilter ? ['-af', audioFilter] : []),
-        '-shortest',
+        // 两路输入都有限。视频按帧取整，不能用较短的音轨截断最后一个视频包。
         '-movflags',
         '+faststart',
         '-progress',

@@ -64,7 +64,7 @@ export interface MergeRequest {
   audioEngine?: { leadMs: number; fadeInSec: number; fadeOutSec: number }
 }
 
-/** 音频滤镜构造（0.7.0 纯函数）：淡入/淡出作用于歌曲本体（延迟之前）→ 前导 adelay → apad。
+/** 音频滤镜构造（0.7.0 纯函数）：淡入/淡出作用于歌曲本体（延迟之前）→ 前导 adelay → 有限时长的 apad。
  * 全部为 0 时返回 ''（不追加 -af，与 0.6.5 输出一致）。 */
 export function buildAudioFilter(
   leadMs: number,
@@ -79,7 +79,8 @@ export function buildAudioFilter(
     parts.push(`afade=t=out:st=${st.toFixed(3)}:d=${fadeOutSec.toFixed(3)}`)
   }
   if (leadMs > 0) parts.push(`adelay=${leadMs}:all=1`)
-  if (leadMs > 0) parts.push('apad')
+  // 静音补到歌曲加前导的长度。禁止无限补齐，否则混流必须依赖 -shortest，可能丢掉末帧。
+  if (leadMs > 0) parts.push('apad=whole_dur=' + (durationSec + leadMs / 1000).toFixed(3))
   return parts.join(',')
 }
 

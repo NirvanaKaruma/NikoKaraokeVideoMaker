@@ -6,8 +6,8 @@ describe('buildAudioFilter（0.7.0 音频工程）', () => {
     expect(buildAudioFilter(0, 0, 0, 222)).toBe('')
   })
 
-  it('前导：adelay=lead:all=1,apad', () => {
-    expect(buildAudioFilter(2000, 0, 0, 222)).toBe('adelay=2000:all=1,apad')
+  it('前导按音频总时长有限补齐', () => {
+    expect(buildAudioFilter(2000, 0, 0, 222)).toBe('adelay=2000:all=1,apad=whole_dur=224.000')
   })
 
   it('淡入/淡出（歌曲本体上，延迟前）：afade in st=0，out st=dur-fadeOut', () => {
@@ -17,7 +17,15 @@ describe('buildAudioFilter（0.7.0 音频工程）', () => {
 
   it('组合顺序：淡入淡出 → adelay → apad', () => {
     const f = buildAudioFilter(1500, 0.3, 0.6, 100)
-    expect(f).toBe('afade=t=in:st=0:d=0.300,afade=t=out:st=99.400:d=0.600,adelay=1500:all=1,apad')
+    expect(f).toBe(
+      'afade=t=in:st=0:d=0.300,afade=t=out:st=99.400:d=0.600,adelay=1500:all=1,apad=whole_dur=101.500'
+    )
+  })
+
+  it('保留非整帧时长，前导的长度不参与歌曲本身的淡出计算', () => {
+    expect(buildAudioFilter(317, 0, 0.4, 2.453)).toBe(
+      'afade=t=out:st=2.053:d=0.400,adelay=317:all=1,apad=whole_dur=2.770'
+    )
   })
 
   it('淡出起点钳制 ≥0（超短音频 + 长淡出）', () => {
