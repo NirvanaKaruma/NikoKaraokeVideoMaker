@@ -1,0 +1,233 @@
+import { defaultCanvasFxConfig } from '@shared/layout'
+import { customFontFamily } from '../hooks/useCustomFont'
+import type { SmokeContext } from './useSmoke'
+import { sleep, makeSyntheticCoverFile, makeTwoToneWavFile } from './helpers'
+
+export function installExportSmoke({
+  projectRef,
+  pbRef,
+  exporterRef,
+  exporterStateRef
+}: SmokeContext): () => void {
+  const project = projectRef.current
+  window.__runExportSmoke = async (resolutions: string[], durationSec: number) => {
+    const results: {
+      resolution: string
+      phase: string
+      seconds: number
+      error: string | null
+      message: string
+    }[] = []
+    const cover = await makeSyntheticCoverFile()
+    if (cover) project.setCoverFile(cover)
+    project.setAudioFile(makeTwoToneWavFile(durationSec, 44100))
+    const t0 = Date.now()
+    while (pbRef.current.status !== 'ready' && Date.now() - t0 < 15000) {
+      await sleep(150)
+    }
+    if (pbRef.current.status !== 'ready') {
+      return {
+        ok: false,
+        results: [
+          {
+            resolution: 'audio',
+            phase: pbRef.current.status,
+            seconds: 0,
+            error: pbRef.current.error,
+            message: ''
+          }
+        ]
+      }
+    }
+    const runExportOnce = async (): Promise<{
+      resolution: string
+      phase: string
+      seconds: number
+      error: string | null
+      message: string
+      encodingMsg: string | null
+      eta: string | null
+      outputPath: string
+      metrics?: {
+        resolve: { p50: number; p95: number; avg: number }
+        draw: { p50: number; p95: number; avg: number }
+        transfer: { p50: number; p95: number; avg: number }
+        encodeWait: { p50: number; p95: number; avg: number }
+        mux: { p50: number; p95: number; avg: number }
+        yield: { p50: number; p95: number; avg: number }
+        frame: { p50: number; p95: number; avg: number }
+        frames: number
+        fpsActual: number
+      }
+    }> => {
+      await sleep(400)
+      exporterRef.current.reset()
+      // 等状态真正回到 idle（React 异步更新，否则读到上一轮的 done）
+      const idleStart = Date.now()
+      while (exporterStateRef.current.phase !== 'idle' && Date.now() - idleStart < 5000) {
+        await sleep(100)
+      }
+      const started = performance.now()
+      await exporterRef.current.start()
+      const pollStart = Date.now()
+      let phase = exporterStateRef.current.phase
+      // 每变体等待上限（默认 15min；内存验收长跑可用 NIKO_SMOKE_EXPORT_TIMEOUT_MS 放宽）
+      const variantCap =
+        resolutions[0] === 'stability'
+          ? 60000
+          : Number(
+              (window as unknown as { NIKO_SMOKE_EXPORT_TIMEOUT_MS?: string })
+                .NIKO_SMOKE_EXPORT_TIMEOUT_MS ?? 900000
+            )
+      while (
+        phase !== 'done' &&
+        phase !== 'error' &&
+        phase !== 'cancelled' &&
+        Date.now() - pollStart < variantCap
+      ) {
+        await sleep(500)
+        phase = exporterStateRef.current.phase
+        // P1a：暂存编码期间最后一条完整进度消息 + eta——校验 ETA 确实下发
+        if (phase === 'encoding' && exporterStateRef.current.message) {
+          const winD = window as unknown as { __lastEncodingMsg?: string; __lastEta?: string }
+          winD.__lastEncodingMsg = exporterStateRef.current.message
+          winD.__lastEta = (exporterStateRef.current as unknown as { eta?: string }).eta ?? ''
+        }
+      }
+      const st = exporterStateRef.current
+      return {
+        resolution: '',
+        phase: st.phase,
+        seconds: Math.round((performance.now() - started) / 100) / 10,
+        error: st.error,
+        message: st.encodeInfo ?? st.message,
+        encodingMsg:
+          (window as unknown as { __lastEncodingMsg?: string }).__lastEncodingMsg ?? null,
+        eta: (window as unknown as { __lastEta?: string }).__lastEta ?? null,
+        outputPath: st.outputPath ?? '',
+        metrics: st.metrics ?? undefined
+      }
+    }
+    if (resolutions[0] === 'stability') {
+      const { runStabilityExports } = await import('./stabilitySmoke')
+      return runStabilityExports(project, runExportOnce, cover)
+    }
+    for (const rid of resolutions) {
+      project.updateText('songTitle', { text: 'smoke-' + rid })
+      project.updateExport({ resolutionId: rid, fps: 30 })
+      const done = await runExportOnce()
+      results.push({ ...done, resolution: rid })
+      if (done.phase !== 'done') break
+    }
+    // 0.5.0/0.6.0：含特效导出（动效+音乐响应默认关→全开一次）——动态路径与 WYSIWYG 端到端
+    project.updateBackgroundFx({ kenBurns: 0.05, kenBurnsDuration: 30, bassBrightness: 0.4 })
+    project.updateImageFx({ breathe: 0.3, rotateDeg: 1.5, glowPulse: 0.4, border: 0.008 })
+    project.updateTextEntry('songTitle', { type: 'typewriter', durationSec: 1.2 })
+    project.updateCanvasFx({
+      effects: {
+        vignette: { type: 'vignette', strength: 0.5 },
+        grain: { type: 'grain', strength: 0.2 },
+        scanline: { type: 'scanline', strength: 0.15 },
+        lightLeak: { type: 'lightLeak', strength: 0.3 },
+        grayscale: { type: 'grayscale', strength: 0.35 },
+        beatScreenFlash: { type: 'beatScreenFlash', strength: 0.25 }
+      }
+    })
+    project.updateIntroOutro({ introFade: 1, introTitleCard: 2, outroFade: 1 })
+    project.updateVisualizer({ bpm: 120 })
+    project.updateBeatFx({ pulse: 0.8, burst: 1, particlePreset: 'snow', particleDensity: 0.6 })
+    // 差分实验：smokeFxMode=kb 只开 Ken Burns；kb0 = kb + blur=0（隔离模糊每帧重滤成本）
+    const fxMode = new URLSearchParams(window.location.search).get('smokeFxMode')
+    if (fxMode === 'kb' || fxMode === 'kb0') {
+      project.updateBackgroundFx({ kenBurns: 0.05, kenBurnsDuration: 30, bassBrightness: 0 })
+      project.updateImageFx({ breathe: 0, rotateDeg: 0, glowPulse: 0, border: 0 })
+      project.updateTextEntry('songTitle', { type: 'none' })
+      project.updateCanvasFx({ effects: defaultCanvasFxConfig().effects })
+      project.updateBeatFx({ pulse: 0, burst: 0, particleDensity: 0 })
+      if (fxMode === 'kb0') project.updateBackground({ blur: 0 })
+    }
+    // 0.8.0：附加层 + 自定义字体加入动态路径导出（全层逐帧渲染同源）
+    const fxOvId = project.addOverlayLayer()
+    const fxOvF = await makeSyntheticCoverFile()
+    if (fxOvF) project.setOverlayFile(fxOvId, fxOvF)
+    project.updateOverlayLayer(fxOvId, {
+      opacity: 0.9,
+      rect: { x: 0.02, y: 0.02, w: 0.2, h: 0.15 },
+      fx: {
+        breathe: 0.2,
+        breathePeriod: 4,
+        rotateDeg: 2,
+        glowPulse: 0,
+        mask: 'circle',
+        border: 0.004,
+        borderColor: '#ffffff'
+      },
+      entry: { type: 'fade', durationSec: 1.0, delaySec: 0 }
+    })
+    const fxFontPath = 'C:\\Windows\\Fonts\\arial.ttf'
+    const fxFontRes = await window.api.project.readFile(fxFontPath)
+    if (fxFontRes.ok && fxFontRes.buffer) {
+      const f = new File([fxFontRes.buffer], 'arial.ttf', { type: 'font/ttf' })
+      project.setFontFile(f)
+      await sleep(300)
+      project.updateText('songTitle', { text: 'smoke-fx' })
+      project.updateText('songTitle', {
+        style: {
+          ...projectRef.current.layout.texts.songTitle.style,
+          fontFamily: customFontFamily('arial.ttf')
+        }
+      })
+    } else {
+      project.updateText('songTitle', { text: 'smoke-fx' })
+    }
+    // P1a 基线：fx 变体分辨率经 main query 透传（默认 1080p；4K 动态基线用）
+    const fxRes = new URLSearchParams(window.location.search).get('smokeFxRes') ?? '1080p'
+    project.updateExport({ resolutionId: fxRes, fps: 30 })
+    await sleep(400)
+    const fxDone = await runExportOnce()
+    results.push({ ...fxDone, resolution: fxRes + '+fx' })
+    // P1a 数据：逐 Layer 耗时（p50/p95；复合画布 wind 收集）
+    const win2 = window as unknown as { __nikoLayerMs?: Record<string, number[]> }
+    const layerMs = win2.__nikoLayerMs
+    if (layerMs && fxDone.phase === 'done') {
+      const stats: Record<string, { p50: number; p95: number }> = {}
+      for (const [ln, arr] of Object.entries(layerMs)) {
+        const s = [...arr].sort((a, b) => a - b)
+        const pct = (p: number): number =>
+          Math.round(s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))] * 10) / 10
+        stats[ln] = { p50: pct(50), p95: pct(95) }
+      }
+      ;(results[results.length - 1] as { layerMs?: unknown }).layerMs = stats
+    }
+    delete win2.__nikoLayerMs
+    project.removeOverlayLayer(fxOvId)
+    project.setFontFile(null)
+    // 0.7.0 音频工程端到端：lead 2s + fade 0.5s（视频总长 = 音频 + 2s；黑场/标题卡填充）
+    project.updateAudioEngine({ leadMs: 2000, fadeInSec: 0.5, fadeOutSec: 0.5 })
+    project.updateIntroOutro({ introFade: 0.5, introTitleCard: 1.5, outroFade: 0.5 })
+    project.updateExport({ resolutionId: '720p', fps: 30 })
+    project.updateText('songTitle', { text: 'smoke-af' })
+    await sleep(400)
+    const afDone = await runExportOnce()
+    results.push({ ...afDone, resolution: '720p+af' })
+    project.updateAudioEngine({ leadMs: 0, fadeInSec: 0, fadeOutSec: 0 })
+    // 复位（防污染）——af 的 introOutro 已由下面统一复位
+    project.updateBackgroundFx({
+      kenBurns: 0,
+      kenBurnsDuration: 30,
+      bassBrightness: 0,
+      bassHue: 0
+    })
+    project.updateImageFx({ breathe: 0, rotateDeg: 0, glowPulse: 0, border: 0 })
+    project.updateTextEntry('songTitle', { type: 'none' })
+    project.updateCanvasFx({ effects: defaultCanvasFxConfig().effects })
+    project.updateIntroOutro({ introFade: 0, introTitleCard: 0, outroFade: 0 })
+    project.updateVisualizer({ bpm: null, beatIntervalSec: null })
+    project.updateBeatFx({ pulse: 0, burst: 0, particleDensity: 0 })
+    return { ok: results.every((r) => r.phase === 'done'), results }
+  }
+
+  return () => {
+    delete window.__runExportSmoke
+  }
+}
