@@ -76,6 +76,37 @@ afterEach(async () => {
 })
 
 describe('工程读写和历史', () => {
+  it('最多保留100次撤销，分支编辑清空重做，重置清空历史', async () => {
+    await act(() => {
+      for (let i = 1; i <= 103; i++) project.updateTextGlobal('artist', { text: String(i) })
+      for (let i = 0; i < 101; i++) project.undo()
+    })
+    expect(project.layout.texts.artist.text).toBe('3')
+    expect(project.canUndo).toBe(false)
+    expect(project.canRedo).toBe(true)
+    await act(() => project.updateTextGlobal('artist', { text: 'B' }))
+    expect(project.canRedo).toBe(false)
+    await act(() => project.resetProject())
+    expect(project.canUndo || project.canRedo || project.dirty).toBe(false)
+  })
+
+  it('新工程不会接收旧的加载结果，旧回调也能读写当前工程', async () => {
+    const initial = project
+    const file = await project.buildProjectFile()
+    file.layout.texts.artist.text = '过去'
+    await act(async () => {
+      const pending = initial.applyProjectFile(file)
+      project.resetProject()
+      project.updateTextGlobal('artist', { text: '现在' })
+      await pending
+    })
+    expect(project.layout.texts.artist.text).toBe('现在')
+    await act(async () => {
+      await initial.saveProject()
+    })
+    expect(disk.layout.texts.artist.text).toBe('现在')
+    expect(project.dirty).toBe(false)
+  })
   it('打开再保存仍保留原始内嵌图片及磁盘引用，解码完成不算修改', async () => {
     const audio = new File(['sample'], 'track.wav')
     const font = new File(['font'], 'font.ttf')
@@ -220,6 +251,47 @@ describe('工程读写和历史', () => {
 })
 
 describe('时间轴编辑', () => {
+  it('已单独编辑的片段同步全局图层结构，段内参数独立，撤销和重新载入保持绑定', async () => {
+    await act(() => project.splitSegment(1, 3))
+    const sid = project.layout.timeline.segments[0].id
+    let oid = '',
+      tid = ''
+    await act(() => {
+      project.setEditSegment(sid)
+      project.updateBackground({ blur: 19 })
+      oid = project.addOverlayLayer()
+      project.setOverlayFile(oid, image('watermark'))
+      tid = project.addTextLayer()
+      project.updateTextLayer(tid, { text: '第一段' })
+      project.updateOverlayLayer(oid, { opacity: 0.4 })
+      project.updateLayerState('overlay:' + oid, { locked: true })
+    })
+    const before = await project.buildProjectFile()
+    expect(project.layout.overlayLayers[0].opacity).toBe(1)
+    expect(project.view.overlayLayers[0].opacity).toBe(0.4)
+    expect(project.layout.texts.extraTexts[tid].text).not.toBe('第一段')
+    await act(() => {
+      project.removeOverlayLayer(oid)
+      project.removeTextLayer(tid)
+    })
+    expect(project.view.overlayLayers).toHaveLength(0)
+    expect(project.view.texts.extraTexts[tid]).toBeUndefined()
+    await act(() => {
+      project.undo()
+      project.undo()
+    })
+    expect(project.layout).toEqual(before.layout)
+    await act(async () => {
+      await project.applyProjectFile(await project.buildProjectFile())
+    })
+    expect(project.editSegId).toBeNull()
+    expect(project.canUndo).toBe(false)
+    expect(project.getSegmentLayoutView(sid).overlayLayers[0]).toMatchObject({
+      id: oid,
+      opacity: 0.4
+    })
+    expect(project.assets.overlayImages[oid].element).toBeTruthy()
+  })
   it('逐段修改与旧工程导入均移除嵌套时间轴', async () => {
     await act(() => {
       for (let i = 1; i < 10; i++) project.splitSegment(i, 10)
