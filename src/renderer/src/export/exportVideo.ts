@@ -234,7 +234,7 @@ export interface ExportFrameMetrics {
   fpsActual: number
   resolve: PhaseStat
   draw: PhaseStat
-  /** draw 细拆：Konva 舞台渲染（renderFull/renderViz） */
+  /** draw 细拆：Konva 舞台渲染与合成 */
   drawStage: PhaseStat
   /** draw 细拆：粒子 + CanvasFX 叠加 */
   drawFx: PhaseStat
@@ -343,7 +343,14 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
   // 1.0.0 T7：时间轴同理——逐帧 resolve（静态段零拷贝、关键帧段逐帧插值）→ setLayout 同步应用。
   const tlActive = hasTimeline(layout)
   const dynamic = hasDynamicFx(layout) || hasCustomLayerOrder(layout) || tlActive
-  const staticCanvas = dynamic ? null : stage.renderStatic()
+  const staticCanvas = dynamic ? null : document.createElement('canvas')
+  if (staticCanvas) {
+    staticCanvas.width = resolution.width
+    staticCanvas.height = resolution.height
+    const base = staticCanvas.getContext('2d')
+    if (!base) throw new Error(t('exporter.canvasFail'))
+    stage.draw(base, 'static')
+  }
   const fxState: SmoothFxState = { prev: null, peak: null }
   const beatsAt = (u: number): number => beatTimeAt(layout, u)
   const frameMs: number[] = []
@@ -393,21 +400,12 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
       }
       resolveMs.push(performance.now() - tResolve0)
       if (analyzer) stage.setBars(frameBars(analyzer, resolved.visualizer, audioT, fxState))
-      stage.setFrame(tSec)
+      stage.setFrame(tSec, dynamic)
       const tDraw0 = performance.now()
-      if (dynamic) {
-        // 全层逐帧渲染（含背景/主图/文本动效、片头片尾；同一 SceneLayers 绘制代码）
-        const full = stage.renderFull()
-        drawStageMs.push(performance.now() - tDraw0)
-        ctx.clearRect(0, 0, resolution.width, resolution.height)
-        ctx.drawImage(full, 0, 0)
-      } else {
-        const viz = stage.renderViz()
-        drawStageMs.push(performance.now() - tDraw0)
-        ctx.clearRect(0, 0, resolution.width, resolution.height)
-        ctx.drawImage(staticCanvas!, 0, 0)
-        ctx.drawImage(viz, 0, 0)
-      }
+      ctx.clearRect(0, 0, resolution.width, resolution.height)
+      if (staticCanvas) ctx.drawImage(staticCanvas, 0, 0)
+      stage.draw(ctx, dynamic ? 'full' : 'visualizer')
+      drawStageMs.push(performance.now() - tDraw0)
       const tFx0 = performance.now()
       drawFrameOverlay(ctx, resolved, analyzer, audioT, beatsAt)
       drawFxMs.push(performance.now() - tFx0)
