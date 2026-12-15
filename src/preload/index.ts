@@ -106,7 +106,7 @@ const api = {
     }> => ipcRenderer.invoke(IPC.projectLoad),
     readFile: (path: string): Promise<{ ok: boolean; buffer?: ArrayBuffer; error?: string }> =>
       ipcRenderer.invoke(IPC.projectReadFile, path),
-    readBytes: (path: string): Promise<Uint8Array> => ipcRenderer.invoke('fs:read-bytes', path),
+    readBytes: (path: string): Promise<Uint8Array> => ipcRenderer.invoke(IPC.readBytes, path),
     /**
      * P0 音频解码（文件流式）：main 用 ffmpeg 解码到临时 PCM 文件后，渲染侧按 4MB 分块
      * 拉取（audioDecodeRead）→ transfer 进 Worker。start 返回 {token, path}；

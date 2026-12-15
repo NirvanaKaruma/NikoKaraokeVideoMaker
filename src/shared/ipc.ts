@@ -5,6 +5,7 @@
 export const IPC = {
   /** M1 hello：ping → 'pong'，验证 renderer→main 往返链路 */
   appPing: 'app:ping',
+  readBytes: 'fs:read-bytes',
 
   /** 界面语言（i18n）：读取/保存用户偏好 */
   appGetLocale: 'app:get-locale',
