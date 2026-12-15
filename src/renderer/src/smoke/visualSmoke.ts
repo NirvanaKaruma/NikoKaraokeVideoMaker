@@ -1,5 +1,5 @@
 import type Konva from 'konva'
-import { benchmarkEncoder } from '../export/exportVideo'
+import { benchmarkEncoder } from '../export/encoder'
 import type { SmokeContext } from './useSmoke'
 import {
   sleep,

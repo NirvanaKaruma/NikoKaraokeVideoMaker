@@ -14,6 +14,7 @@ import type { SmoothFxState } from '@shared/fx'
 import { frameBars, drawFrameOverlay } from '@shared/frameAudio'
 import type { ExportStageHandle } from '../components/ExportStageHost'
 import { t } from '@shared/i18n'
+import { createEncoderQueue, pickEncoderConfig, type EncoderChoice } from './encoder'
 import { PhaseTimer, type PhaseStat } from './phaseTimer'
 export type { PhaseStat } from './phaseTimer'
 
@@ -28,171 +29,6 @@ export interface ExportProgressInfo {
   message: string
   /** 剩余时间估算（编码阶段）：持久显示在进度消息下一行；null = 尚无估算 */
   eta?: string | null
-}
-
-const H264_CODECS = ['avc1.640033', 'avc1.640028', 'avc1.4d0028', 'avc1.42e01f', 'avc1.42001f']
-
-/** 用户显式编码模式：auto（按检测）/ hw（强制硬件）/ sw（强制软件） */
-export type EncodeModePref = 'auto' | 'hw' | 'sw'
-
-const MODE_PREF_KEY = 'niko.encode.modePref'
-const AUTO_CHOICE_KEY = 'niko.encode.autoChoice'
-
-export function getEncodeModePref(): EncodeModePref {
-  try {
-    const v = localStorage.getItem(MODE_PREF_KEY)
-    if (v === 'hw' || v === 'sw') return v
-  } catch {
-    /* 忽略 */
-  }
-  return 'auto'
-}
-
-export function setEncodeModePref(pref: EncodeModePref): void {
-  try {
-    localStorage.setItem(MODE_PREF_KEY, pref)
-  } catch {
-    /* 忽略 */
-  }
-}
-
-/** 探测顺序：auto → 按基准结论（默认硬件优先）；hw/sw → 强制对应模式优先 */
-function getModeOrder(): HardwareAcceleration[] {
-  const pref = getEncodeModePref()
-  if (pref === 'hw') return ['prefer-hardware', 'no-preference', 'prefer-software']
-  if (pref === 'sw') return ['prefer-software', 'no-preference', 'prefer-hardware']
-  try {
-    if (localStorage.getItem(AUTO_CHOICE_KEY) === 'sw') {
-      return ['prefer-software', 'no-preference', 'prefer-hardware']
-    }
-  } catch {
-    /* 忽略 */
-  }
-  return ['prefer-hardware', 'no-preference', 'prefer-software']
-}
-export interface EncoderChoice {
-  codec: string
-  mode: HardwareAcceleration
-}
-
-/** 探测可用的 H.264 配置：优先 GPU 硬件编码 */
-async function pickEncoderConfig(
-  width: number,
-  height: number,
-  fps: number,
-  bitrate: number
-): Promise<{ config: VideoEncoderConfig; choice: EncoderChoice } | null> {
-  for (const mode of getModeOrder()) {
-    for (const codec of H264_CODECS) {
-      const cfg: VideoEncoderConfig = {
-        codec,
-        width,
-        height,
-        bitrate,
-        framerate: fps,
-        hardwareAcceleration: mode
-      }
-      try {
-        const support = await VideoEncoder.isConfigSupported(cfg)
-        if (support.supported) {
-          return { config: cfg, choice: { codec, mode } }
-        }
-      } catch {
-        /* 尝试下一个 */
-      }
-    }
-  }
-  return null
-}
-
-/** 按指定硬件模式编码 30 帧纯色画面，返回 ms/帧（不可用返回 null） */
-async function encodeFramesTimed(
-  width: number,
-  height: number,
-  mode: HardwareAcceleration,
-  frames = 30
-): Promise<number | null> {
-  const picked = await pickEncoderConfig(width, height, 30, 10_000_000)
-  if (!picked) return null
-  // 用指定 mode 覆盖
-  const cfg: VideoEncoderConfig = { ...picked.config, hardwareAcceleration: mode }
-  try {
-    const support = await VideoEncoder.isConfigSupported(cfg)
-    if (!support.supported) return null
-  } catch {
-    return null
-  }
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  ctx.fillStyle = '#336699'
-  ctx.fillRect(0, 0, width, height)
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(width / 4, height / 4, width / 2, height / 2)
-  const encoder = new VideoEncoder({
-    output: () => undefined,
-    error: () => undefined
-  })
-  encoder.configure(cfg)
-  const t0 = performance.now()
-  for (let i = 0; i < frames; i++) {
-    const f = new VideoFrame(canvas, { timestamp: i * 33333, duration: 33333 })
-    encoder.encode(f, { keyFrame: i === 0 })
-    f.close()
-  }
-  await encoder.flush()
-  encoder.close()
-  return (performance.now() - t0) / frames
-}
-
-export interface EncodeBenchmark {
-  width: number
-  height: number
-  hardwareMsPerFrame: number | null
-  softwareMsPerFrame: number | null
-  verdict: string
-}
-
-/**
- * GPU 加速检测（用户需求）：同一测试画面分别以 prefer-hardware 与 prefer-software
- * 各编码 30 帧，用实测速度给出结论。导出管线本身始终走「硬件优先」探测。
- */
-export async function benchmarkEncoder(width: number, height: number): Promise<EncodeBenchmark> {
-  const hardware = await encodeFramesTimed(width, height, 'prefer-hardware')
-  const software = await encodeFramesTimed(width, height, 'prefer-software')
-  let verdict: string
-  if (hardware == null) {
-    verdict = t('exporter.verdictHwUnavailable')
-    try {
-      localStorage.setItem(AUTO_CHOICE_KEY, 'sw')
-    } catch {
-      /* 忽略 */
-    }
-  } else if (software == null) {
-    verdict = t('exporter.verdictSwUnavailable')
-    try {
-      localStorage.setItem(AUTO_CHOICE_KEY, 'hw')
-    } catch {
-      /* 忽略 */
-    }
-  } else if (hardware <= software * 0.7) {
-    verdict = t('exporter.verdictHwFaster')
-    try {
-      localStorage.setItem(AUTO_CHOICE_KEY, 'hw')
-    } catch {
-      /* 忽略 */
-    }
-  } else {
-    verdict = t('exporter.verdictSwFaster')
-    try {
-      localStorage.setItem(AUTO_CHOICE_KEY, 'sw')
-    } catch {
-      /* 忽略 */
-    }
-  }
-  return { width, height, hardwareMsPerFrame: hardware, softwareMsPerFrame: software, verdict }
 }
 
 export interface EncodeVideoOptions {
@@ -217,6 +53,8 @@ export interface ExportVideoResult {
 }
 
 export interface ExportFrameMetrics {
+  /** WebCodecs 接受的配置偏好，不等同于底层设备实测。 */
+  encoder: EncoderChoice
   frames: number
   fpsActual: number
   resolve: PhaseStat
@@ -261,101 +99,94 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
   let diskSink: DiskStreamSink | null = null
   let diskError: Error | null = null
   let muxer: Muxer<ArrayBufferTarget | StreamTarget>
-  if (diskName != null) {
-    const { jobId } = await window.api.muxer.start(diskName)
-    diskSink = openDiskStream(jobId)
-    diskSink.onError((msg) => {
-      if (!diskError) diskError = new Error(msg)
-    })
-    const sink = diskSink
-    muxer = new Muxer({
-      target: new StreamTarget({
-        chunked: true,
-        chunkSize: STREAM_CHUNK_BYTES,
-        onData: (data, position) => {
-          void sink.write(data, position).catch((err: Error) => {
-            if (!diskError) diskError = err
-          })
-        }
-      }),
-      video: { codec: 'avc', width: resolution.width, height: resolution.height },
-      fastStart: false
-    })
-  } else {
-    muxer = new Muxer({
-      target: new ArrayBufferTarget(),
-      video: { codec: 'avc', width: resolution.width, height: resolution.height },
-      fastStart: 'in-memory'
-    })
-  }
-
-  let encoderError: Error | null = null
-  const encoder = new VideoEncoder({
-    output: (chunk, meta) => {
-      const t0 = performance.now()
-      muxer.addVideoChunk(chunk, meta)
-      muxMs.record(performance.now() - t0)
-    },
-    error: (e) => {
-      encoderError = e instanceof Error ? e : new Error(String(e))
-    }
-  })
-  encoder.configure(encoderConfig)
-
-  const compose = document.createElement('canvas')
-  compose.width = resolution.width
-  compose.height = resolution.height
-  const ctx = compose.getContext('2d')
-  if (!ctx) {
-    encoder.close()
-    throw new Error(t('exporter.canvasFail'))
-  }
-
-  // 0.5.0 动效：存在随时间变化的特效 → 逐帧全层渲染（同一批节点）；
-  // 否则走静态缓存快速路径（与 0.4.0 输出一致）。
-  // 1.0.0 T7：时间轴同理——逐帧 resolve（静态段零拷贝、关键帧段逐帧插值）→ setLayout 同步应用。
-  const tlActive = hasTimeline(layout)
-  const dynamic = hasDynamicFx(layout) || hasCustomLayerOrder(layout) || tlActive
-  const staticCanvas = dynamic ? null : document.createElement('canvas')
-  if (staticCanvas) {
-    staticCanvas.width = resolution.width
-    staticCanvas.height = resolution.height
-    const base = staticCanvas.getContext('2d')
-    if (!base) throw new Error(t('exporter.canvasFail'))
-    stage.draw(base, 'static')
-  }
-  const fxState: SmoothFxState = { prev: null, peak: null }
-  const beatsAt = (u: number): number => beatTimeAt(layout, u)
-  let etaMsg: string | null = null
-  let etaRollAvg = 0
-  const frameMs = new PhaseTimer()
-  const resolveMs = new PhaseTimer()
-  const drawMs = new PhaseTimer()
-  const drawStageMs = new PhaseTimer()
-  const drawFxMs = new PhaseTimer()
-  const transferMs = new PhaseTimer()
-  const encodeWaitMs = new PhaseTimer()
   const muxMs = new PhaseTimer()
-  const yieldMs = new PhaseTimer()
-  // 整次导出串行复用一对端口，不在每两帧分配新通道。
-  const channel = new MessageChannel()
-  const yieldToEventLoop = (): Promise<void> =>
-    new Promise((resolve) => {
-      channel.port1.onmessage = () => resolve()
-      channel.port2.postMessage(0)
-    })
-  const totalT0 = performance.now()
-  let lastDlKey = '' // T7 差异门控：最近一次提交到导出场景的布局快照键
-
-  onProgress({
-    phase: 'encoding',
-    encoded: 0,
-    total: totalFrames,
-    mergePercent: null,
-    message: t('exporter.encoding')
+  const queue = createEncoderQueue((chunk, meta) => {
+    const t0 = performance.now()
+    muxer.addVideoChunk(chunk, meta)
+    muxMs.record(performance.now() - t0)
   })
+  const encoder = queue.encoder
 
+  const channel = new MessageChannel()
+  const compose = document.createElement('canvas')
+  let staticCanvas: HTMLCanvasElement | null = null
   try {
+    encoder.configure(encoderConfig)
+    if (diskName != null) {
+      const { jobId } = await window.api.muxer.start(diskName)
+      diskSink = openDiskStream(jobId)
+      diskSink.onError((msg) => {
+        if (!diskError) diskError = new Error(msg)
+      })
+      const sink = diskSink
+      muxer = new Muxer({
+        target: new StreamTarget({
+          chunked: true,
+          chunkSize: STREAM_CHUNK_BYTES,
+          onData: (data, position) => {
+            void sink.write(data, position).catch((err: Error) => {
+              if (!diskError) diskError = err
+            })
+          }
+        }),
+        video: { codec: 'avc', width: resolution.width, height: resolution.height },
+        fastStart: false
+      })
+    } else {
+      muxer = new Muxer({
+        target: new ArrayBufferTarget(),
+        video: { codec: 'avc', width: resolution.width, height: resolution.height },
+        fastStart: 'in-memory'
+      })
+    }
+
+    compose.width = resolution.width
+    compose.height = resolution.height
+    const ctx = compose.getContext('2d')
+    if (!ctx) throw new Error(t('exporter.canvasFail'))
+
+    // 0.5.0 动效：存在随时间变化的特效 → 逐帧全层渲染（同一批节点）；
+    // 否则走静态缓存快速路径（与 0.4.0 输出一致）。
+    // 1.0.0 T7：时间轴同理——逐帧 resolve（静态段零拷贝、关键帧段逐帧插值）→ setLayout 同步应用。
+    const tlActive = hasTimeline(layout)
+    const dynamic = hasDynamicFx(layout) || hasCustomLayerOrder(layout) || tlActive
+    staticCanvas = dynamic ? null : document.createElement('canvas')
+    if (staticCanvas) {
+      staticCanvas.width = resolution.width
+      staticCanvas.height = resolution.height
+      const base = staticCanvas.getContext('2d')
+      if (!base) throw new Error(t('exporter.canvasFail'))
+      stage.draw(base, 'static')
+    }
+    const fxState: SmoothFxState = { prev: null, peak: null }
+    const beatsAt = (u: number): number => beatTimeAt(layout, u)
+    let etaMsg: string | null = null
+    let etaRollAvg = 0
+    const frameMs = new PhaseTimer()
+    const resolveMs = new PhaseTimer()
+    const drawMs = new PhaseTimer()
+    const drawStageMs = new PhaseTimer()
+    const drawFxMs = new PhaseTimer()
+    const transferMs = new PhaseTimer()
+    const encodeWaitMs = new PhaseTimer()
+    const yieldMs = new PhaseTimer()
+    // 整次导出串行复用一对端口，不在每两帧分配新通道。
+    const yieldToEventLoop = (): Promise<void> =>
+      new Promise((resolve) => {
+        channel.port1.onmessage = () => resolve()
+        channel.port2.postMessage(0)
+      })
+    const totalT0 = performance.now()
+    let lastDlKey = '' // T7 差异门控：最近一次提交到导出场景的布局快照键
+
+    onProgress({
+      phase: 'encoding',
+      encoded: 0,
+      total: totalFrames,
+      mergePercent: null,
+      message: t('exporter.encoding')
+    })
+
     for (let i = 0; i < totalFrames; i++) {
       if (signal.aborted) {
         return { buffer: null, streamPath: null }
@@ -387,18 +218,12 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
       drawMs.record(performance.now() - tDraw0)
       // 1.0.0 T7b 背压①：编码器排队 ≤2（4K RGBA≈30MB/帧，防原始帧队列 OOM）
       const tWait0 = performance.now()
-      while (encoder.encodeQueueSize > 2) {
-        await new Promise<void>((res) => {
-          const h = (): void => {
-            encoder.removeEventListener('dequeue', h)
-            res()
-          }
-          encoder.addEventListener('dequeue', h)
-        })
-      }
+      if (encoder.encodeQueueSize > 2) await queue.wait(signal)
+      queue.check()
       // 1.0.0 T7b 背压③：流式积压 ≤ 2 块 = 8MB → 慢盘写回压编码
       if (diskSink) await diskSink.throttle(STREAM_CHUNK_BYTES * 2)
       if (diskError) throw diskError
+      if (signal.aborted) return { buffer: null, streamPath: null }
       encodeWaitMs.record(performance.now() - tWait0)
       const tXfer0 = performance.now()
       const frame = new VideoFrame(compose, {
@@ -410,7 +235,7 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
       } finally {
         frame.close()
       }
-      if (encoderError) throw encoderError
+      queue.check()
       transferMs.record(performance.now() - tXfer0)
       frameMs.record(performance.now() - f0)
       // ETA 持久化：首次出现后持续携带（onProgress 每帧渲染 UI——原实现 message 每帧重置为
@@ -459,6 +284,7 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
     // P1a 计量汇总（导出日志：报 p50/p95；调用方 smoke 报告透传）
     const metrics: ExportFrameMetrics = {
       frames: totalFrames,
+      encoder: picked.choice,
       fpsActual: Math.round((totalFrames / Math.max(0.001, totalMs / 1000)) * 10) / 10,
       resolve: resolveMs.stats(),
       draw: drawMs.stats(),
@@ -483,7 +309,7 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
       message: t('exporter.encodeDone', { s: Math.round(totalMs / 1000) })
     })
     await encoder.flush()
-    if (encoderError) throw encoderError
+    queue.check()
     muxer.finalize()
     if (diskSink) {
       // 流式：等待全部 ACK（含 moov 尾块）→ 主进程 end 流 → 临时文件路径

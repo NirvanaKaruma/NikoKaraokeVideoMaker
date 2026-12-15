@@ -1,9 +1,14 @@
-import { useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import type { ExportConfig } from '@shared/layout'
 import { useLocale } from '../hooks/useLocale'
 import { EXPORT_BITRATE_KBPS, RESOLUTIONS, videoBitrateKbpsFor } from '@shared/layout'
 import type { ExporterState } from '../hooks/useExporter'
-import { getEncodeModePref, setEncodeModePref, type EncodeModePref } from '../export/exportVideo'
+import {
+  getEncodeModePref,
+  subscribeEncodeMode,
+  setEncodeModePref,
+  type EncodeModePref
+} from '../export/encoder'
 
 interface ExportDialogProps {
   open: boolean
@@ -37,7 +42,7 @@ export function ExportDialog(props: ExportDialogProps): React.JSX.Element | null
     onExport,
     onCancel
   } = props
-  const [mode, setMode] = useState<EncodeModePref>(() => getEncodeModePref())
+  const mode = useSyncExternalStore(subscribeEncodeMode, getEncodeModePref)
 
   if (!open) return null
 
@@ -49,11 +54,6 @@ export function ExportDialog(props: ExportDialogProps): React.JSX.Element | null
       : state.phase === 'merging'
         ? (state.mergePercent ?? null)
         : null
-
-  const applyMode = (m: EncodeModePref): void => {
-    setMode(m)
-    setEncodeModePref(m)
-  }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -95,7 +95,7 @@ export function ExportDialog(props: ExportDialogProps): React.JSX.Element | null
             <select
               value={mode}
               disabled={busy}
-              onChange={(e) => applyMode(e.target.value as EncodeModePref)}
+              onChange={(e) => setEncodeModePref(e.target.value as EncodeModePref)}
             >
               <option value="auto">{t(MODE_LABEL_KEY.auto)}</option>
               <option value="hw">{t(MODE_LABEL_KEY.hw)}</option>

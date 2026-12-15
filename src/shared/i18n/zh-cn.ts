@@ -516,10 +516,11 @@ export const zhCn = {
     unsupportedH264:
       '当前环境不支持 H.264 编码（WebCodecs 不可用）。建议降低分辨率重试，或更换支持硬件加速的电脑。',
     canvasFail: '无法创建导出画布',
-    verdictHwUnavailable: '硬件编码不可用：导出将使用软件编码',
-    verdictSwUnavailable: '软件编码不可用，硬件编码正常：导出将使用 GPU 加速',
-    verdictHwFaster: 'GPU 加速可用：硬件编码明显快于软件，导出已自动选用 GPU 编码',
-    verdictSwFaster: '本机 GPU 编码未带来加速，导出已自动选用软件编码。'
+    verdictFailed: '硬件和软件测速均未成功，已保留原有编码偏好。',
+    verdictHwUnavailable: '硬件编码不可用，自动模式将使用软件编码。',
+    verdictSwUnavailable: '软件编码不可用，自动模式将使用硬件编码。',
+    verdictHwFaster: '硬件编码有明显的速度优势，自动模式将优先使用硬件编码。',
+    verdictSwFaster: '本次测试中硬件编码未达到加速阈值，自动模式将优先使用软件编码。'
   },
   playback: {
     noWebAudio: '当前环境不支持 Web Audio',

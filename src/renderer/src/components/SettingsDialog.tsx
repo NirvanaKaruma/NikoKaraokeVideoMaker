@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FfmpegStatusReport } from '@shared/ffmpeg'
 import { SUPPORTED_LOCALES, type Locale } from '@shared/i18n'
 import type { ShortcutAction, ShortcutMap } from '@shared/appSettings'
@@ -11,10 +11,11 @@ import { DeferredSlider } from './DeferredSlider'
 import {
   benchmarkEncoder,
   getEncodeModePref,
+  subscribeEncodeMode,
   setEncodeModePref,
   type EncodeBenchmark,
   type EncodeModePref
-} from '../export/exportVideo'
+} from '../export/encoder'
 import { RESOLUTIONS } from '@shared/layout'
 
 interface SettingsDialogProps {
@@ -99,7 +100,7 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
   const { open, onClose, status, loading, onRefresh, onThemeChange, autoSave } = props
   const { prefs, setPrefs, recordSeq } = useAppPrefs()
   const [tab, setTab] = useState<SettingsTab>('general')
-  const [mode, setMode] = useState<EncodeModePref>(() => getEncodeModePref())
+  const mode = useSyncExternalStore(subscribeEncodeMode, getEncodeModePref)
   const [diag, setDiag] = useState<EncodeBenchmark | null>(null)
   const [diagRunning, setDiagRunning] = useState(false)
   // 录键状态：正在改绑的 action（null = 未在录）
@@ -203,11 +204,6 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
     } finally {
       setDiagRunning(false)
     }
-  }
-
-  const applyMode = (m: EncodeModePref): void => {
-    setMode(m)
-    setEncodeModePref(m)
   }
 
   const fmtMs = (v: number | null): string =>
@@ -425,7 +421,7 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
                 >
                   <select
                     value={mode}
-                    onChange={(e) => applyMode(e.target.value as EncodeModePref)}
+                    onChange={(e) => setEncodeModePref(e.target.value as EncodeModePref)}
                   >
                     <option value="auto">{t(MODE_LABEL_KEY.auto)}</option>
                     <option value="hw">{t(MODE_LABEL_KEY.hw)}</option>

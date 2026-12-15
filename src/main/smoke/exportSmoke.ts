@@ -208,6 +208,17 @@ export async function runSmokeExport(win: BrowserWindow): Promise<void> {
     console.log('[smoke-export] 分辨率:', resolutions.join(','), '时长:', durationSec + 's')
     // T10b 内存验收：导出期间轮询渲染进程堆峰值（含在报告里）
     let heapPeakMB = 0
+    // 图片、视频帧和音频缓冲大多不在 JS 堆上，单独记录渲染进程工作集。
+    const rendererPid = win.webContents.getOSProcessId()
+    let rendererPeakMiB = 0
+    const memoryTimer = setInterval(() => {
+      const renderer = app.getAppMetrics().find((p) => p.pid === rendererPid)
+      if (renderer)
+        rendererPeakMiB = Math.max(
+          rendererPeakMiB,
+          Math.round(renderer.memory.workingSetSize / 1024)
+        )
+    }, 250)
     const heapTimer = setInterval(() => {
       void win.webContents
         .executeJavaScript('(performance.memory?.usedJSHeapSize ?? 0)')
@@ -216,12 +227,17 @@ export async function runSmokeExport(win: BrowserWindow): Promise<void> {
         })
         .catch(() => undefined)
     }, 1000)
-    const report: unknown = await win.webContents.executeJavaScript(
-      'window.__runExportSmoke(' + JSON.stringify(resolutions) + ', ' + durationSec + ')'
-    )
-    clearInterval(heapTimer)
+    let report: unknown
+    try {
+      report = await win.webContents.executeJavaScript(
+        'window.__runExportSmoke(' + JSON.stringify(resolutions) + ', ' + durationSec + ')'
+      )
+    } finally {
+      clearInterval(heapTimer)
+      clearInterval(memoryTimer)
+    }
     if (report && typeof report === 'object') {
-      ;(report as Record<string, unknown>).heapPeakMB = heapPeakMB
+      Object.assign(report, { heapPeakMB, rendererPeakMiB })
     }
     if (resolutions[0] === 'stability') {
       const result = report as {

@@ -537,14 +537,12 @@ export const en = {
     unsupportedH264:
       'H.264 encoding is not supported in the current environment (WebCodecs unavailable). Try a lower resolution, or use a computer with hardware acceleration support.',
     canvasFail: 'Unable to create the export canvas',
-    verdictHwUnavailable:
-      'Hardware encoding unavailable: export will use software encoding (speed depends on CPU)',
-    verdictSwUnavailable:
-      'Software encoding unavailable, hardware encoding OK: export will use GPU acceleration',
-    verdictHwFaster:
-      'GPU acceleration available: hardware encoding is clearly faster than software; export will automatically use GPU encoding',
+    verdictFailed: 'Neither benchmark completed. Your previous encoding preference is unchanged.',
+    verdictHwUnavailable: 'Hardware encoding is unavailable. Auto mode will use software encoding.',
+    verdictSwUnavailable: 'Software encoding is unavailable. Auto mode will use hardware encoding.',
+    verdictHwFaster: 'Hardware encoding was substantially faster. Auto mode will prefer it.',
     verdictSwFaster:
-      'GPU encoding on this machine did not provide acceleration (software is faster) → export automatically uses software encoding; re-detect after changing GPU/drivers'
+      'Hardware encoding did not meet the speed threshold. Auto mode will prefer software encoding.'
   },
   playback: {
     noWebAudio: 'Web Audio is not supported in the current environment',
