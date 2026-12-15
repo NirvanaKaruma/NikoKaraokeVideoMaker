@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   type AudioEngineConfig,
   type BackgroundConfig,
@@ -61,9 +61,10 @@ export function useProject(): ProjectController {
     ? (layout.timeline?.segments ?? []).findIndex((s) => s.id === editSegId) + 1
     : 0
   const editSeg = editSegIndex > 0 ? (layout.timeline?.segments ?? [])[editSegIndex - 1] : null
-  const view: ProjectLayout = editSeg?.layout
-    ? { ...editSeg.layout, timeline: layout.timeline }
-    : layout
+  const view = useMemo<ProjectLayout>(
+    () => (editSeg?.layout ? { ...editSeg.layout, timeline: layout.timeline } : layout),
+    [editSeg, layout]
+  )
 
   /** 同步应用布局并更新 ref（保证连续操作的快照准确） */
   const applyLayout = useCallback((next: ProjectLayout) => {

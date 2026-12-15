@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { t } from '@shared/i18n'
 import { SUBTITLE_ZONE_Y, defaultLayerOrder } from '@shared/layout'
 import type { ProjectController } from '../hooks/useProject'
@@ -6,8 +6,10 @@ import { useCustomFont } from '../hooks/useCustomFont'
 import type { EditorSelection } from '../hooks/useEditorSelection'
 import type { PreviewLayout } from '../hooks/usePreviewLayout'
 import { SidePanel } from './SidePanel'
-import { CanvasStage } from './CanvasStage'
+import { CanvasStage, type CanvasStageProps } from './CanvasStage'
 import { TimelineBar } from './TimelineBar'
+
+const PreviewStage = memo(CanvasStage)
 
 interface WorkspaceProps {
   project: ProjectController
@@ -110,7 +112,21 @@ export function EditorWorkspace({
       return { ...base, nameKey }
     })
   }, [edit.view.overlayLayers, edit.view.layers, edit.view.texts.extraTexts])
-  // 渲染期直接派生：主图是否进入下半区（y>55% 仅警告）
+  const { updateText, updateTextLayer, updateVisualizer, updateOverlayLayer } = project
+  // 播放头变化不应重建画布节点。时间轴、素材、布局或选择变化仍通过正常的 props 更新。
+  const stageEvents = useMemo(
+    () =>
+      ({
+        onTextRectChange: (kind, rect) => updateText(kind, { rect }),
+        onExtraTextRectChange: (id, rect) => updateTextLayer(id, { rect }),
+        onVisualizerRectChange: (rect) => updateVisualizer({ rect }),
+        onOverlayRectChange: (id, rect) => updateOverlayLayer(id, { rect }),
+        onStageReady: (stage) => {
+          stageRef.current = stage
+        }
+      }) satisfies Partial<CanvasStageProps>,
+    [updateText, updateTextLayer, updateVisualizer, updateOverlayLayer, stageRef]
+  )
   const subzoneWarning = project.layout.mainImage.rect.y > SUBTITLE_ZONE_Y
   return (
     <div className="app-body">
@@ -241,18 +257,15 @@ export function EditorWorkspace({
           }}
         />
         <main className="canvas-wrap">
-          <CanvasStage
+          <PreviewStage
             layout={canvasLayout}
             coverElement={project.assets.coverElement}
             bgElement={project.assets.bgElement}
             selectedId={selectedId}
             onSelect={selectWithTextSync}
             onMainRectChange={project.updateMainRect}
-            onTextRectChange={(kind, rect) => project.updateText(kind, { rect })}
-            onExtraTextRectChange={(id, rect) => project.updateTextLayer(id, { rect })}
-            onVisualizerRectChange={(rect) => project.updateVisualizer({ rect })}
             overlayElements={overlayElements}
-            onOverlayRectChange={(id, rect) => project.updateOverlayLayer(id, { rect })}
+            {...stageEvents}
             bars={pb.bars}
             barsHandleRef={barsHandleRef}
             frameTRef={frameTRef}
@@ -261,9 +274,6 @@ export function EditorWorkspace({
             beatsAt={beatsAt}
             mediaDurationSec={pb.duration}
             playTimeRef={playTimeRef}
-            onStageReady={(s) => {
-              stageRef.current = s
-            }}
           />
           {subzoneWarning && <div className="warn-banner">{t('canvas.subtitleZoneWarn')}</div>}
         </main>

@@ -8,7 +8,7 @@ export interface SmokeContext {
   projectRef: RefObject<ReturnType<typeof useProject>>
   stageRef: RefObject<Konva.Stage | null>
   pbRef: RefObject<PlaybackApi>
-  exporterRef: RefObject<ReturnType<typeof useExporter>>
+  exporterRef: RefObject<ReturnType<typeof useExporter> | null>
   exporterStateRef: RefObject<ExporterState>
 }
 

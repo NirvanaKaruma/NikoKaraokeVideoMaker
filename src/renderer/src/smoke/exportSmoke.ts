@@ -62,14 +62,16 @@ export function installExportSmoke({
       }
     }> => {
       await sleep(400)
-      exporterRef.current.reset()
+      const exporter = exporterRef.current
+      if (!exporter) throw new Error('exporter not mounted')
+      exporter.reset()
       // 等状态真正回到 idle（React 异步更新，否则读到上一轮的 done）
       const idleStart = Date.now()
       while (exporterStateRef.current.phase !== 'idle' && Date.now() - idleStart < 5000) {
         await sleep(100)
       }
       const started = performance.now()
-      await exporterRef.current.start()
+      await exporter.start()
       const pollStart = Date.now()
       let phase = exporterStateRef.current.phase
       // 每变体等待上限（默认 15min；内存验收长跑可用 NIKO_SMOKE_EXPORT_TIMEOUT_MS 放宽）

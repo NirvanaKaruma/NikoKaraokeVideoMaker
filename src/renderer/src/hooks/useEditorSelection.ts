@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { sceneOf } from '@shared/layout'
 import { getByPath, setByPath } from '@shared/timeline'
 import type { ProjectController } from './useProject'
@@ -56,7 +56,7 @@ export function useEditorSelection(project: ProjectController, pb: PlaybackApi):
    * 面板显示视图：选中关键帧时，该帧轨道值覆盖视图（即时显示帧值——修"拖值闪现"）；
    * 纯展示（写入仍走 commit：无帧属性写基准/有帧写帧）。
    */
-  const panelView = (() => {
+  const panelView = useMemo(() => {
     if (kfSelT == null) return edit.view
     const tracks = editKfSeg
       ? (editKfSeg.keyframes ?? [])
@@ -69,7 +69,7 @@ export function useEditorSelection(project: ProjectController, pb: PlaybackApi):
         setByPath(out as unknown as Record<string, unknown>, tr.path, f.value)
     }
     return { ...out, timeline: edit.view.timeline }
-  })()
+  }, [kfSelT, edit.view, editKfSeg, project.layout.timeline])
   const [selectedId, setSelectedId] = useState<SelectableId>(null)
   /** 1.1.1 自定义文本框：面板选中编辑的 id（点画布 text: 同步） */
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null)

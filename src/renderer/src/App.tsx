@@ -6,7 +6,7 @@ import { useSmoke } from './smoke/useSmoke'
 import { useAppPrefs } from './hooks/useAppPrefs'
 import { useEditorSelection } from './hooks/useEditorSelection'
 import { useEditorShortcuts } from './hooks/useEditorShortcuts'
-import { useExporter } from './hooks/useExporter'
+import { IDLE_EXPORT, type useExporter } from './hooks/useExporter'
 import { useLocale } from './hooks/useLocale'
 import { usePreviewLayout } from './hooks/usePreviewLayout'
 import { useProject } from './hooks/useProject'
@@ -53,25 +53,12 @@ function App(): React.JSX.Element {
   const pbRef = useRef<PlaybackApi>(pb)
   const ffmpeg = useFfmpegStatus()
   const ffmpegDl = useFfmpegDownload(() => void ffmpeg.refresh())
-  const outputPathRef = useRef('')
-  const exporter = useExporter({
-    layout: project.layout,
-    coverElement: project.assets.coverElement,
-    analyzer: pb.analyzer,
-    audioFile: project.assets.audioFile,
-    durationMs: Math.round(pb.duration * 1000),
-    defaultName: project.layout.texts.songTitle.text,
-    ffmpegAvailable: ffmpeg.report?.effective.available === true,
-    outputPathRef
-  })
-  const exporterRef = useRef(exporter)
-  const exporterStateRef = useRef(exporter.state)
+  const exporterRef = useRef<ReturnType<typeof useExporter> | null>(null)
+  const exporterStateRef = useRef(IDLE_EXPORT)
 
   useEffect(() => {
     pbRef.current = pb
-    exporterRef.current = exporter
-    exporterStateRef.current = exporter.state
-  }, [pb, exporter])
+  }, [pb])
 
   useSmoke({ projectRef, stageRef, pbRef, exporterRef, exporterStateRef })
 
@@ -100,7 +87,8 @@ function App(): React.JSX.Element {
       <EditorDialogs
         project={project}
         ffmpeg={ffmpeg}
-        exporter={exporter}
+        exporterRef={exporterRef}
+        exporterStateRef={exporterStateRef}
         preview={preview}
         prefs={prefs}
         setPrefs={setPrefs}

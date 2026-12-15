@@ -39,7 +39,7 @@ export function sameFilePath(a: string, b: string): boolean {
   )
 }
 
-const IDLE: ExporterState = {
+export const IDLE_EXPORT: ExporterState = {
   phase: 'idle',
   encoded: 0,
   total: 0,
@@ -49,6 +49,25 @@ const IDLE: ExporterState = {
   outputPath: null,
   encodeInfo: null,
   metrics: null
+}
+
+/** 窗口显示整数百分比、提示和预计剩余时间，首尾及阶段切换始终立即交付。 */
+export function sameEncodingProgress(
+  previous: ExportProgressInfo,
+  next: ExportProgressInfo
+): boolean {
+  return (
+    previous.phase === 'encoding' &&
+    next.phase === 'encoding' &&
+    next.total > 0 &&
+    previous.total === next.total &&
+    next.encoded > 0 &&
+    next.encoded < next.total &&
+    Math.round((previous.encoded * 100) / previous.total) ===
+      Math.round((next.encoded * 100) / next.total) &&
+    previous.message === next.message &&
+    previous.eta === next.eta
+  )
 }
 
 /**
@@ -62,7 +81,7 @@ export function useExporter(args: UseExporterArgs): {
   cancel: () => void
   reset: () => void
 } {
-  const [state, setState] = useState<ExporterState>(IDLE)
+  const [state, setState] = useState<ExporterState>(IDLE_EXPORT)
   const [stageRequest, setStageRequest] = useState<{ width: number; height: number } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const mergeIdRef = useRef<string | null>(null)
@@ -86,6 +105,7 @@ export function useExporter(args: UseExporterArgs): {
       if (!abort) return
       try {
         // 1) 编码纯视频（renderer；1.0.0 T7b 流式写盘 = diskName 提供时直落盘，moov 尾置）
+        let previous: ExportProgressInfo | undefined
         const result = await encodeVideo({
           layout,
           analyzer: a.analyzer,
@@ -94,7 +114,9 @@ export function useExporter(args: UseExporterArgs): {
           stage: handle,
           signal: abort.signal,
           diskName: (layout.texts.songTitle.text || 'video') + '-' + Date.now(),
-          onProgress: (p) =>
+          onProgress: (p) => {
+            if (previous && sameEncodingProgress(previous, p)) return
+            previous = p
             update({
               ...p,
               error: null,
@@ -103,6 +125,7 @@ export function useExporter(args: UseExporterArgs): {
                   ? p.message
                   : undefined
             })
+          }
         })
         // 合并只需要编码文件，先卸载大画布。
         setStageRequest(null)
@@ -188,11 +211,11 @@ export function useExporter(args: UseExporterArgs): {
   const start = useCallback(async () => {
     const a = argsRef.current
     if (!a.ffmpegAvailable) {
-      setState({ ...IDLE, phase: 'error', error: t('exporter.noFfmpeg') })
+      setState({ ...IDLE_EXPORT, phase: 'error', error: t('exporter.noFfmpeg') })
       return
     }
     if (!a.audioFile || !a.analyzer) {
-      setState({ ...IDLE, phase: 'error', error: t('exporter.needAudio') })
+      setState({ ...IDLE_EXPORT, phase: 'error', error: t('exporter.needAudio') })
       return
     }
     const resolution =
@@ -206,7 +229,7 @@ export function useExporter(args: UseExporterArgs): {
       const audioPath = window.api.getFilePath(a.audioFile)
       if (audioPath && sameFilePath(outputPath, audioPath)) {
         setState({
-          ...IDLE,
+          ...IDLE_EXPORT,
           phase: 'error',
           error: t('exporter.sameFile')
         })
@@ -216,7 +239,7 @@ export function useExporter(args: UseExporterArgs): {
     const abort = new AbortController()
     abortRef.current = abort
     a.outputPathRef.current = outputPath
-    setState({ ...IDLE, phase: 'preparing', message: t('exporter.preparing'), outputPath })
+    setState({ ...IDLE_EXPORT, phase: 'preparing', message: t('exporter.preparing'), outputPath })
     setStageRequest({ width: resolution.width, height: resolution.height })
   }, [])
 
@@ -229,7 +252,7 @@ export function useExporter(args: UseExporterArgs): {
   }, [update])
 
   const reset = useCallback(() => {
-    setState(IDLE)
+    setState(IDLE_EXPORT)
   }, [])
 
   return { state, stageRequest, onStageReady, start, cancel, reset }
