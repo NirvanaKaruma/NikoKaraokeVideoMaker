@@ -4,14 +4,9 @@ copyright: Copyright © 2026 NirvanaKaruma
 directories:
   buildResources: build
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
-  - '!{docs,nikokaraoke.md,TEST.md,dev.bat,TEST-ARTIFACTS,vitest.config.ts}'
-  - '!{.npm-cache,.electron-cache,.electron-builder-cache,smoke-result.txt,smoke-stage.png}'
+  # 仅分发编译结果和资源，electron-builder 会自动加入包清单与生产依赖。
+  - 'out/**/*'
+  - 'resources/**/*'
 asarUnpack:
   - resources/**
 win:
