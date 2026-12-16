@@ -1,3 +1,4 @@
+import { stringToArray } from 'konva/lib/shapes/Text'
 import type Konva from 'konva'
 import { useEffect, useMemo, useRef } from 'react'
 import { Group, Rect, Text as KonvaText, Transformer } from 'react-konva'
@@ -122,6 +123,16 @@ export function TextNode({
       const p = entryProgress(t, en.delaySec, en.durationSec)
       const done = en.type === 'none' || p >= 1
       // 复位最终态（React 只给基准值 0/0/全文，命令式仅在此覆盖）
+      // 样式可被关键帧切换。清除上一种动效的绘制函数，避免回拖后残留渐变或模糊。
+      if (te.charRenderFunc()) te.charRenderFunc(null)
+      if (te.getAttr('sceneFunc')) te.setAttr('sceneFunc', undefined)
+      if (te.fillPriority() !== 'color') te.fillPriority('color')
+      if (!done) {
+        if (en.type !== 'slide' && te.x() !== 0) te.x(0)
+        if (en.type !== 'bounce' && te.y() !== 0) te.y(0)
+        if (en.type !== 'typewriter' && te.text() !== cfg.text) te.text(cfg.text)
+        if (en.type === 'charFade' || en.type === 'shine') te.opacity(1)
+      }
       if (done) {
         te.opacity(1)
         te.x(0)
@@ -132,6 +143,48 @@ export function TextNode({
       }
       const e = easeOutCubic(p)
       switch (en.type) {
+        case 'blurIn': {
+          te.opacity(e)
+          const radius = (1 - p) ** 2 * te.fontSize() * 0.24
+          te.sceneFunc((context) => {
+            context.save()
+            context._context.filter = 'blur(' + radius + 'px)'
+            te._sceneFunc(context)
+            context.restore()
+          })
+          break
+        }
+        case 'charFade': {
+          const length = te.textArr.reduce((sum, line) => sum + stringToArray(line.text).length, 0)
+          const fade = Math.max(0.15, 1 / Math.max(1, length))
+          te.charRenderFunc(({ context, index }) => {
+            const delay = ((1 - fade) * index) / Math.max(1, length - 1)
+            context._context.globalAlpha *= easeOutCubic(
+              Math.min(1, Math.max(0, (p - delay) / fade))
+            )
+          })
+          break
+        }
+        case 'shine': {
+          const width = px.w * 0.36
+          const x = (px.w + width + px.h * 0.24) * p - width
+          te.fillLinearGradientStartPoint({ x, y: 0 })
+          te.fillLinearGradientEndPoint({ x: x + width, y: -width * 0.24 })
+          te.fillLinearGradientColorStops([
+            0,
+            style.color,
+            0.28,
+            '#63d7ff',
+            0.5,
+            '#ffffff',
+            0.7,
+            '#ffe18c',
+            1,
+            style.color
+          ])
+          te.fillPriority('linear-gradient')
+          break
+        }
         case 'fade':
           te.opacity(e)
           break
@@ -155,7 +208,7 @@ export function TextNode({
     return () => {
       textFxSlotRef.current = null
     }
-  }, [textFxSlotRef, cfg.entry, cfg.text, px.w, px.h])
+  }, [textFxSlotRef, cfg.entry, cfg.text, style.color, px.w, px.h])
 
   const commit = (node: Konva.Group): void => {
     onRectChange(

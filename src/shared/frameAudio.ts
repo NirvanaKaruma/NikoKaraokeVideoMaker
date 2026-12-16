@@ -1,3 +1,4 @@
+import { protectLyrics } from './lyrics'
 import { drawCanvasFx } from './canvasfx'
 import { beatEnvelope, beatEnvelopeCurve, beatPeriod, smoothBarsFx, type SmoothFxState } from './fx'
 import { drawParticles, particlesAt } from './particles'
@@ -25,11 +26,34 @@ export function frameBars(
   return Array.from(smoothBarsFx(state, target, cfg.attack, cfg.decay, cfg.peakFall))
 }
 
-export function hasFrameOverlay({ beat, canvasFx }: SceneLayout): boolean {
+function hasEffects({ beat, canvasFx }: SceneLayout): boolean {
   return beat.particleDensity > 0 || Object.values(canvasFx.effects).some((e) => e.strength > 0)
 }
 
+export function hasFrameOverlay(scene: SceneLayout): boolean {
+  return hasEffects(scene) || (scene.lyricZone?.enabled && scene.lyricZone.dim > 0)
+}
+
 export function drawFrameOverlay(
+  ctx: CanvasRenderingContext2D,
+  scene: SceneLayout,
+  analyzer: SpectrumAnalyzer | null | undefined,
+  audioT: number,
+  beatsAt?: (t: number) => number
+): void {
+  if (audioT < 0) return
+  const zone = scene.lyricZone
+  if (zone?.enabled && (zone.dim > 0 || zone.attenuation > 0)) {
+    protectLyrics(
+      ctx,
+      zone,
+      () => drawEffects(ctx, scene, analyzer, audioT, beatsAt),
+      hasEffects(scene)
+    )
+  } else drawEffects(ctx, scene, analyzer, audioT, beatsAt)
+}
+
+function drawEffects(
   ctx: CanvasRenderingContext2D,
   { beat, canvasFx, visualizer }: SceneLayout,
   analyzer: SpectrumAnalyzer | null | undefined,
@@ -69,6 +93,10 @@ export function drawFrameOverlay(
       lightLeak: strength.lightLeak ?? 0,
       grayscale: strength.grayscale ?? 0,
       beatScreenFlash: strength.beatScreenFlash ?? 0,
+      rgbSplit: strength.rgbSplit,
+      glitch: strength.glitch,
+      bloom: strength.bloom,
+      shake: strength.shake,
       energy: analyzer
         ? (tt) => bandEnergiesAt(analyzer, tt, visualizer.barCount, visualizer.sensitivity)
         : undefined,

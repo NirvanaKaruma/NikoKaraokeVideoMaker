@@ -1,5 +1,8 @@
-import { useState } from 'react'
+import { PARTICLE_OPTIONS, ENTRY_TYPES } from '@shared/keyframeCatalog'
+import { EffectPreview } from '../effectPreview'
+import { useState, useContext } from 'react'
 import type {
+  LyricZone,
   AudioEngineConfig,
   BackgroundConfig,
   BeatFxConfig,
@@ -15,17 +18,6 @@ import { useLocale } from '../../hooks/useLocale'
 import { DeferredSlider } from '../DeferredSlider'
 import { CANVAS_FX_TYPES, type CanvasFxItem, type CanvasFxType } from '@shared/layout'
 
-/** 特效显示名 i18n key */
-const FX_LABEL_KEY: Record<CanvasFxType, string> = {
-  vignette: 'fx.effect.vignette',
-  grain: 'fx.effect.grain',
-  scanline: 'fx.effect.scanline',
-  beatFlash: 'fx.effect.beatFlash',
-  lightLeak: 'fx.effect.lightLeak',
-  grayscale: 'fx.effect.grayscale',
-  beatScreenFlash: 'fx.effect.beatScreenFlash'
-}
-
 /** 生成新特效 id（预置五项固定 id 之外；随机后缀防碰撞） */
 function newFxId(type: CanvasFxType, effects: Record<string, CanvasFxItem>): string {
   let id = 'fx-' + type
@@ -38,6 +30,8 @@ export interface FxPanelProps {
   imageFx: MainImageConfig['fx']
   songTitleEntry: TextLayerConfig['entry']
   artistEntry: TextLayerConfig['entry']
+  lyricZone: LyricZone
+  onLyricZoneChange: (patch: Partial<LyricZone>) => void
   canvasFx: CanvasFxConfig
   introOutro: IntroOutroConfig
   /** P3b 关键帧菱形入口（可选项=未接线时隐藏） */
@@ -53,7 +47,7 @@ export interface FxPanelProps {
   onImageFxChange: (p: Partial<MainImageConfig['fx']>) => void
   onSongTitleEntryChange: (p: Partial<TextLayerConfig['entry']>) => void
   onArtistEntryChange: (p: Partial<TextLayerConfig['entry']>) => void
-  onCanvasFxChange: (p: Partial<CanvasFxConfig>) => void
+  onCanvasFxChange: (p: Partial<CanvasFxConfig>, strengthId?: string | null) => void
   onIntroOutroChange: (p: Partial<IntroOutroConfig>) => void
   onAudioChange: (p: Partial<AudioEngineConfig>) => void
   onBeatFxChange: (p: Partial<BeatFxConfig>) => void
@@ -61,13 +55,6 @@ export interface FxPanelProps {
   /** 1.2.0 音乐起点检测（返回前奏空白秒；无音频 → 0）；undefined = 未接线（按钮禁用） */
   onDetectMusicStart?: () => number
 }
-
-const PARTICLE_PRESETS: { value: ParticlePreset; labelKey: string }[] = [
-  { value: 'snow', labelKey: 'fx.beat.presetSnow' },
-  { value: 'sakura', labelKey: 'fx.beat.presetSakura' },
-  { value: 'star', labelKey: 'fx.beat.presetStar' },
-  { value: 'bubble', labelKey: 'fx.beat.presetBubble' }
-]
 
 /** 自由正数输入（BPM / 周期秒：不做范围限制，仅校验 >0 且有限；空串=null 关闭） */
 function FreeNumberField({
@@ -119,26 +106,19 @@ function FreeNumberField({
   )
 }
 
-/** 入场动画类型选项（与 TextLayerConfig.entry.type 对齐；bounce=整体回弹，见偏差记录） */
-const ENTRY_TYPES: { value: EntryStyle; labelKey: string }[] = [
-  { value: 'none', labelKey: 'fx.entry.none' },
-  { value: 'fade', labelKey: 'fx.entry.fade' },
-  { value: 'slide', labelKey: 'fx.entry.slide' },
-  { value: 'typewriter', labelKey: 'fx.entry.typewriter' },
-  { value: 'bounce', labelKey: 'fx.entry.bounce' }
-]
-
 const MASKS: { value: MainImageConfig['fx']['mask']; labelKey: string }[] = [
   { value: 'none', labelKey: 'fx.img.maskNone' },
   { value: 'circle', labelKey: 'fx.img.maskCircle' },
   { value: 'star', labelKey: 'fx.img.maskStar' }
 ]
 
-function EntryBlock({
+export function EntryBlock({
+  prefix,
   title,
   entry,
   onChange
 }: {
+  prefix: string
   title: string
   entry: TextLayerConfig['entry']
   onChange: (p: Partial<TextLayerConfig['entry']>) => void
@@ -156,6 +136,7 @@ function EntryBlock({
       </select>
       <DeferredSlider
         label={(v) => t('fx.entry.durationSec', { v: Math.round(v * 10) / 10 })}
+        previewPath={prefix + '.durationSec'}
         value={entry.durationSec}
         min={0.3}
         max={5}
@@ -164,6 +145,7 @@ function EntryBlock({
       />
       <DeferredSlider
         label={(v) => t('fx.entry.delaySec', { v: Math.round(v * 10) / 10 })}
+        previewPath={prefix + '.delaySec'}
         value={entry.delaySec}
         min={0}
         max={5}
@@ -185,10 +167,35 @@ const SUBTABS: { id: 'motion' | 'music' | 'canvas' | 'proj'; labelKey: string }[
  * 内容较多 → 二级选项卡分栏（画面动效 / 音乐响应 / 后期特效 / 片头片尾与音频） */
 export function FxPanel(props: FxPanelProps): React.JSX.Element {
   const { t } = useLocale()
-  const { backgroundFx, imageFx, canvasFx, introOutro, beat, visualizer, audio } = props
+  const {
+    backgroundFx,
+    imageFx,
+    canvasFx,
+    introOutro,
+    beat,
+    visualizer,
+    audio,
+    lyricZone: zone,
+    onLyricZoneChange: setZone
+  } = props
+  const preview = useContext(EffectPreview)
+  const muted = preview?.muted.has('*')
   const [subTab, setSubTab] = useState<'motion' | 'music' | 'canvas' | 'proj'>('motion')
   return (
     <section className="panel-section">
+      {preview && (
+        <div className="fx-compare">
+          <button
+            type="button"
+            className="mini-btn"
+            aria-pressed={muted}
+            onClick={() => preview.toggle('*')}
+          >
+            {muted ? t('fx.resumePreview') : t('fx.comparePreview')}
+          </button>
+          <p className="panel-note">{t('fx.previewHint')}</p>
+        </div>
+      )}
       <div className="fx-subtabs">
         {SUBTABS.map((s) => (
           <button
@@ -207,6 +214,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <DeferredSlider
             label={(v) => t('fx.bg.kenBurns', { v: Math.round(v * 100) })}
             unitScale={100}
+            previewPath="background.fx.kenBurns"
             value={backgroundFx.kenBurns}
             min={0}
             max={1}
@@ -218,6 +226,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           />
           <DeferredSlider
             label={(v) => t('fx.bg.kenBurnsDuration', { v: Math.round(v) })}
+            previewPath="background.fx.kenBurnsDuration"
             value={backgroundFx.kenBurnsDuration}
             min={5}
             max={120}
@@ -227,6 +236,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <DeferredSlider
             label={(v) => t('fx.bg.bassBrightness', { v: Math.round(v * 100) })}
             unitScale={100}
+            previewPath="background.fx.bassBrightness"
             value={backgroundFx.bassBrightness}
             min={0}
             max={1}
@@ -236,6 +246,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <DeferredSlider
             label={(v) => t('fx.bg.bassHue', { v: Math.round(v * 100) })}
             unitScale={100}
+            previewPath="background.fx.bassHue"
             value={backgroundFx.bassHue}
             min={0}
             max={1}
@@ -247,6 +258,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <DeferredSlider
             label={(v) => t('fx.img.breathe', { v: Math.round(v * 100) })}
             unitScale={100}
+            previewPath="mainImage.fx.breathe"
             value={imageFx.breathe}
             min={0}
             max={1}
@@ -258,6 +270,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           />
           <DeferredSlider
             label={(v) => t('fx.img.breathePeriod', { v: Math.round(v * 10) / 10 })}
+            previewPath="mainImage.fx.breathePeriod"
             value={imageFx.breathePeriod}
             min={1}
             max={16}
@@ -266,6 +279,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           />
           <DeferredSlider
             label={(v) => t('fx.img.rotateDeg', { v: Math.round(v * 10) / 10 })}
+            previewPath="mainImage.fx.rotateDeg"
             value={imageFx.rotateDeg}
             min={0}
             max={10}
@@ -278,6 +292,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <DeferredSlider
             label={(v) => t('fx.img.glowPulse', { v: Math.round(v * 100) })}
             unitScale={100}
+            previewPath="mainImage.fx.glowPulse"
             value={imageFx.glowPulse}
             min={0}
             max={1}
@@ -287,6 +302,28 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
             onKfAdd={props.kfOps?.addKeyframeAt}
             onCommit={(v) => props.onImageFxChange({ glowPulse: v })}
           />
+          {(['neon', 'chase', 'spin', 'shockwave'] as const).map((key) => {
+            const path = 'mainImage.fx.' + key
+            const spin = key === 'spin'
+            return (
+              <DeferredSlider
+                key={key}
+                label={(v) =>
+                  t(`fx.img.${key}`, { v: spin ? Math.round(v * 10) / 10 : Math.round(v * 100) })
+                }
+                previewPath={path}
+                value={imageFx[key] ?? 0}
+                min={spin ? -30 : 0}
+                max={spin ? 30 : 1}
+                step={spin ? 0.1 : 0.01}
+                unitScale={spin ? 1 : 100}
+                kfPath={path}
+                kfHas={props.kfOps?.hasKeyframe(path)}
+                onKfAdd={props.kfOps?.addKeyframeAt}
+                onCommit={(v) => props.onImageFxChange({ [key]: v })}
+              />
+            )
+          })}
           <label className="field">
             <span>{t('fx.img.mask')}</span>
             <select
@@ -305,6 +342,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <DeferredSlider
             label={(v) => t('fx.img.border', { v: Math.round(v * 100) })}
             unitScale={100}
+            previewPath="mainImage.fx.border"
             value={imageFx.border}
             min={0}
             max={0.02}
@@ -323,11 +361,13 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <h2>{t('fx.entryTitle')}</h2>
           <EntryBlock
             title={t('textPanel.songTitle')}
+            prefix="texts.songTitle.entry"
             entry={props.songTitleEntry}
             onChange={props.onSongTitleEntryChange}
           />
           <EntryBlock
             title={t('textPanel.artist')}
+            prefix="texts.artist.entry"
             entry={props.artistEntry}
             onChange={props.onArtistEntryChange}
           />
@@ -335,6 +375,61 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
       )}
       {subTab === 'canvas' && (
         <>
+          <label className="lyric-toggle">
+            <input
+              type="checkbox"
+              checked={zone.enabled}
+              onChange={(e) => setZone({ enabled: e.target.checked })}
+            />
+            {t('fx.lyricTitle')}
+          </label>
+          {zone.enabled && (
+            <>
+              <label className="field">
+                <span>{t('fx.lyricLines')}</span>
+                <select
+                  value={zone.lines}
+                  onChange={(e) => {
+                    const lines = Number(e.target.value) as LyricZone['lines']
+                    setZone({ lines, height: lines === 1 ? 0.14 : lines === 2 ? 0.24 : 0.36 })
+                  }}
+                >
+                  {[1, 2, 3].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="lyric-toggle">
+                <input
+                  type="checkbox"
+                  checked={zone.guides}
+                  onChange={(e) => setZone({ guides: e.target.checked })}
+                />
+                {t('fx.lyricGuide')}
+              </label>
+              {(['height', 'dim', 'attenuation'] as const).map((key, i) => (
+                <DeferredSlider
+                  key={key}
+                  label={(v) =>
+                    t(['fx.lyricHeight', 'fx.lyricDim', 'fx.lyricAttenuation'][i]) +
+                    ' ' +
+                    Math.round(v * 100) +
+                    '%'
+                  }
+                  previewPath={'lyricZone.' + key}
+                  value={zone[key]}
+                  unitScale={100}
+                  min={key === 'height' ? 0.08 : 0}
+                  max={key === 'height' ? 0.55 : 1}
+                  step={0.01}
+                  onCommit={(v) => setZone({ [key]: v })}
+                />
+              ))}
+              <p className="panel-note">{t('fx.lyricHelp')}</p>
+            </>
+          )}
           <h2>{t('fx.canvasTitle')}</h2>
           {/* 1.2.0 特效列表：从全部类型添加 → 面板内调强度/移除（id 键控——关键帧路径稳定） */}
           <label className="field">
@@ -349,8 +444,11 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
                 if (!ty) return
                 const effects = { ...canvasFx.effects }
                 const id = newFxId(ty, effects)
-                effects[id] = { type: ty, strength: 0 }
-                props.onCanvasFxChange({ effects })
+                effects[id] = {
+                  type: ty,
+                  strength: ['rgbSplit', 'glitch', 'bloom', 'shake'].includes(ty) ? 0.4 : 0
+                }
+                props.onCanvasFxChange({ effects }, null)
               }}
             >
               <option value="">{t('fx.canvas.chooseEffect')}</option>
@@ -358,7 +456,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
                 (ty) => !Object.values(canvasFx.effects ?? {}).some((e) => e.type === ty)
               ).map((ty) => (
                 <option key={ty} value={ty}>
-                  {t(FX_LABEL_KEY[ty])}
+                  {t(`fx.effect.${ty}`)}
                 </option>
               ))}
             </select>
@@ -366,39 +464,60 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           {Object.keys(canvasFx.effects ?? {}).length === 0 && (
             <p className="panel-note">{t('fx.canvas.noEffects')}</p>
           )}
-          {Object.entries(canvasFx.effects ?? {}).map(([id, item]) => (
-            <div key={id} className="fx-item-row">
-              <span className="fx-item-name">{t(FX_LABEL_KEY[item.type])}</span>
-              <DeferredSlider
-                label={(v) => t('fx.canvas.strength', { v: Math.round(v * 100) })}
-                value={item.strength}
-                min={0}
-                max={1}
-                step={0.01}
-                unitScale={100}
-                onCommit={(v) =>
-                  props.onCanvasFxChange({
-                    effects: {
-                      ...canvasFx.effects,
-                      [id]: { ...item, strength: v }
-                    }
-                  })
-                }
-              />
-              <button
-                type="button"
-                className="mini-btn danger"
-                title={t('fx.canvas.removeEffect')}
-                onClick={() => {
-                  const effects = { ...canvasFx.effects }
-                  delete effects[id]
-                  props.onCanvasFxChange({ effects })
-                }}
-              >
-                ✕
-              </button>
-            </div>
-          ))}
+          {Object.entries(canvasFx.effects ?? {}).map(([id, item]) => {
+            const path = 'canvasFx.effects.' + id + '.strength'
+            const hidden = preview?.muted.has(path)
+            return (
+              <div key={id} className="fx-item-row">
+                {preview && (
+                  <button
+                    className="fx-eye"
+                    type="button"
+                    title={t('fx.togglePreview')}
+                    aria-label={t('fx.togglePreview') + ' · ' + t(`fx.effect.${item.type}`)}
+                    aria-pressed={!hidden}
+                    onClick={() => preview.toggle(path)}
+                  >
+                    {hidden ? '○' : '●'}
+                  </button>
+                )}
+                <span className="fx-item-name">{t(`fx.effect.${item.type}`)}</span>
+                <DeferredSlider
+                  label={(v) => t('fx.canvas.strength', { v: Math.round(v * 100) })}
+                  previewPath={path}
+                  value={item.strength}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  unitScale={100}
+                  onCommit={(v) =>
+                    props.onCanvasFxChange(
+                      {
+                        effects: {
+                          ...canvasFx.effects,
+                          [id]: { ...item, strength: v }
+                        }
+                      },
+                      id
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  className="mini-btn danger"
+                  title={t('fx.canvas.removeEffect')}
+                  onClick={() => {
+                    const effects = { ...canvasFx.effects }
+                    if (hidden) preview?.toggle(path)
+                    delete effects[id]
+                    props.onCanvasFxChange({ effects }, null)
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+            )
+          })}
           <p className="panel-note">{t('fx.canvas.note')}</p>
         </>
       )}
@@ -407,6 +526,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <h2>{t('fx.introTitle')}</h2>
           <DeferredSlider
             label={(v) => t('fx.introOutro.introFade', { v: Math.round(v * 10) / 10 })}
+            previewPath="introOutro.introFade"
             value={introOutro.introFade}
             min={0}
             max={5}
@@ -415,6 +535,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           />
           <DeferredSlider
             label={(v) => t('fx.introOutro.introTitleCard', { v: Math.round(v * 10) / 10 })}
+            previewPath="introOutro.introTitleCard"
             value={introOutro.introTitleCard}
             min={0}
             max={10}
@@ -423,6 +544,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           />
           <DeferredSlider
             label={(v) => t('fx.introOutro.outroFade', { v: Math.round(v * 10) / 10 })}
+            previewPath="introOutro.outroFade"
             value={introOutro.outroFade}
             min={0}
             max={5}
@@ -477,6 +599,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           {/* 1.2.0 节拍起点偏移：解决不同歌曲前奏空白导致踩点/闪光错位（自动检测 + 手动可调） */}
           <DeferredSlider
             label={(v) => t('fx.beat.beatLead', { v: Math.round(v * 10) / 10 })}
+            previewPath="visualizer.beatLeadSec"
             value={visualizer.beatLeadSec ?? 0}
             min={0}
             max={20}
@@ -506,6 +629,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <DeferredSlider
             label={(v) => t('fx.beat.pulse', { v: Math.round(v * 100) })}
             unitScale={100}
+            previewPath="beat.pulse"
             value={beat.pulse}
             min={0}
             max={1}
@@ -515,6 +639,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <DeferredSlider
             label={(v) => t('fx.beat.burst', { v: Math.round(v * 100) })}
             unitScale={100}
+            previewPath="beat.burst"
             value={beat.burst}
             min={0}
             max={1}
@@ -529,7 +654,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
                 props.onBeatFxChange({ particlePreset: e.target.value as ParticlePreset })
               }
             >
-              {PARTICLE_PRESETS.map((o) => (
+              {PARTICLE_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
                   {t(o.labelKey)}
                 </option>
@@ -539,6 +664,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
           <DeferredSlider
             label={(v) => t('fx.beat.particleDensity', { v: Math.round(v * 100) })}
             unitScale={100}
+            previewPath="beat.particleDensity"
             value={beat.particleDensity}
             min={0}
             max={1}

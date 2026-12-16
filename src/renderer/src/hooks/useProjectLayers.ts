@@ -216,15 +216,22 @@ export function useProjectLayers(
   }, [layoutRef, mirrorSegments, applyLayout, materializeLayers, pushHistory])
 
   const updateTextLayer = useCallback(
-    (id: string, patch: Partial<TextLayerConfig>) => {
-      commit((l) => {
-        const cur = l.texts.extraTexts[id]
-        if (!cur) return l
-        return {
-          ...l,
-          texts: { ...l.texts, extraTexts: { ...l.texts.extraTexts, [id]: { ...cur, ...patch } } }
-        }
-      })
+    (id: string, patch: Partial<TextLayerConfig>, entryKey?: keyof TextLayerConfig['entry']) => {
+      commit(
+        (l) => {
+          const cur = l.texts.extraTexts[id]
+          if (!cur) return l
+          const text =
+            entryKey && patch.entry
+              ? { ...cur, entry: { ...cur.entry, [entryKey]: patch.entry[entryKey] } }
+              : { ...cur, ...patch }
+          return {
+            ...l,
+            texts: { ...l.texts, extraTexts: { ...l.texts.extraTexts, [id]: text } }
+          }
+        },
+        entryKey ? 'texts.extraTexts.' + id + '.entry.' + entryKey : undefined
+      )
     },
     [commit]
   )

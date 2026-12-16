@@ -30,6 +30,7 @@ const cases = [
   ['bench'],
   ['stability', 'export=stability@3', ['static', 'motion']],
   ['boundary', 'export=boundary@2.453', ['tail-30-0', 'tail-60-0', 'tail-30-317', 'tail-60-317']],
+  ['expressive', 'export=4k@5', ['4k', '4k+fx', '720p+af']],
   ['resolution', 'export=720p,1080p,4k@8', ['720p', '1080p', '4k', '1080p+fx', '720p+af']]
 ]
 
@@ -52,8 +53,8 @@ for (const [mode, arg = mode, expected] of cases) {
         ELECTRON_RENDERER_URL: '',
         NIKO_SMOKE: '',
         NIKO_SMOKE_DIR: dir,
-        NIKO_SMOKE_FX_RES: '1080p',
-        NIKO_SMOKE_FX_MODE: 'full',
+        NIKO_SMOKE_FX_RES: mode === 'expressive' ? '4k' : '1080p',
+        NIKO_SMOKE_FX_MODE: mode === 'expressive' ? 'v130' : 'full',
         NIKO_SMOKE_PROBE_RATE: String(8 * 1024 * 1024)
       },
       windowsHide: true,
@@ -117,6 +118,7 @@ for (const [mode, arg = mode, expected] of cases) {
                 entry.resolution
               ]
             : encoded
+        if (mode === 'expressive') assert.equal(encoded, entry.resolution === '720p+af' ? 210 : 150)
         frames.push({ resolution: entry.resolution, encoded, actual, expected: expectedFrames })
         assert.equal(actual, expectedFrames, entry.resolution + ' 混流后视频帧数异常')
         assert.equal(actual, encoded, entry.resolution + ' 编码与成片帧数不一致')

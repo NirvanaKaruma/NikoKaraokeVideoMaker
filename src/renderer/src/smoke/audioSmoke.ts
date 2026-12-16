@@ -1,3 +1,4 @@
+import { checkExpressiveFx } from './expressiveSmoke'
 import type Konva from 'konva'
 import { defaultCanvasFxConfig } from '@shared/layout'
 import { drawCanvasFx } from '@shared/canvasfx'
@@ -624,6 +625,7 @@ export async function runAudioSmoke(
     fail('打字机入场', '亮像素 ' + countBright(twA) + '→' + countBright(twB) + '（+20 预期）')
   }
 
+  checks.push(...(await checkExpressiveFx(projectRefArg, pbRef, stage)))
   // ── 0.6.0 音乐响应（手动节拍源：暂停态 seek 对齐 beat 网格，确定性）──
   // 1.2.0：踩点脉冲不再闪背景（全屏闪光统一归特效列表的踩点闪光/乐拍闪光），
   // 只保留主图/附加层节拍弹跳（Kick 缩放）——两件事分别断言，防回归

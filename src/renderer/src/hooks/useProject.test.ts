@@ -418,6 +418,91 @@ describe('时间轴编辑', () => {
     expect(resolveLayoutAt(project.layout, 1.5).canvasFx.effects.vignette.strength).toBe(0.6)
     expect(resolveLayoutAt(project.layout, 0).overlayLayers[0].opacity).toBe(1)
   })
+  it('v1.3 动效保存重开后按时间轴解析，默认值也能覆盖已有帧且可撤销', async () => {
+    const rgb = { type: 'rgbSplit' as const, strength: 0 }
+    await act(() => {
+      project.updateCanvasFx({ effects: { rgb } })
+      project.updateLyricZone({ enabled: true, lines: 3, height: 0.36, attenuation: 0.8 })
+      project.setKfCurT(2)
+      project.setKfAuto(true)
+      project.updateImageFx({ spin: -4 })
+      project.updateImageFx({ chase: 0.6 })
+      project.updateVisualizer({ style: 'doubleRing' })
+      project.updateBeatFx({ particlePreset: 'spark' })
+      project.updateTextEntry('songTitle', { type: 'shine' })
+      project.updateCanvasFx({ effects: { rgb: { ...rgb, strength: 0.8 } } }, 'rgb')
+      project.updateLyricZone({ dim: 0.75 })
+    })
+    const file = await project.buildProjectFile()
+    await act(async () => {
+      await project.applyProjectFile(file)
+    })
+    const at = (time: number): ReturnType<typeof resolveLayoutAt> =>
+      resolveLayoutAt(project.layout, time)
+    expect(at(1).mainImage.fx.spin).toBe(-2)
+    expect(at(2).visualizer.style).toBe('doubleRing')
+    expect(at(2).beat.particlePreset).toBe('spark')
+    expect(at(2).texts.songTitle.entry.type).toBe('shine')
+    expect(at(2).lyricZone).toMatchObject({ enabled: true, dim: 0.75, attenuation: 0.8, lines: 3 })
+    expect(at(1).canvasFx.effects.rgb.strength).toBe(0.4)
+    await act(() => {
+      project.setKfCurT(2)
+      project.setKfAuto(false)
+      project.updateImageFx({ spin: 0 })
+      project.updateCanvasFx({ effects: { rgb } }, 'rgb')
+    })
+    expect(at(2).mainImage.fx.spin).toBe(0)
+    expect(at(2).canvasFx.effects.rgb.strength).toBe(0)
+    expect(at(2).mainImage.fx.chase).toBe(0.6)
+    await act(() => project.undo())
+    expect(at(2).canvasFx.effects.rgb.strength).toBe(0.8)
+    expect(at(2).mainImage.fx.spin).toBe(0)
+  })
+  it('自定义文本重置单项入场参数不覆盖其他轨道；增删特效不改变已动画的基准', async () => {
+    let id = ''
+    await act(() => {
+      id = project.addTextLayer()
+    })
+    const entry = project.layout.texts.extraTexts[id].entry
+    await act(() => {
+      project.setKfCurT(1)
+      project.setKfAuto(true)
+      project.updateTextLayer(id, { entry: { ...entry, type: 'blurIn' } }, 'type')
+      project.updateTextLayer(
+        id,
+        { entry: { ...entry, type: 'blurIn', durationSec: 3 } },
+        'durationSec'
+      )
+      project.updateCanvasFx(
+        {
+          effects: {
+            ...project.layout.canvasFx.effects,
+            vignette: { type: 'vignette', strength: 0.4 }
+          }
+        },
+        'vignette'
+      )
+    })
+    await act(() => {
+      project.updateTextLayer(id, { entry }, 'durationSec')
+      project.updateCanvasFx(
+        {
+          effects: {
+            ...resolveLayoutAt(project.layout, 1).canvasFx.effects,
+            glitch: { type: 'glitch', strength: 0.35 }
+          }
+        },
+        null
+      )
+    })
+    expect(project.layout.canvasFx.effects.vignette.strength).toBe(0)
+    expect(project.layout.canvasFx.effects.glitch.strength).toBe(0.35)
+    expect(resolveLayoutAt(project.layout, 1).canvasFx.effects.vignette.strength).toBe(0.4)
+    expect(resolveLayoutAt(project.layout, 1).texts.extraTexts[id].entry).toMatchObject({
+      type: 'blurIn',
+      durationSec: 1.2
+    })
+  })
   it('画布特效强度变化必须使布局缓存失效', async () => {
     await act(() => project.updateDocKeyframes([track('canvasFx.effects.vignette.strength')]))
     expect(resolvedSnapshotKey(resolveLayoutAt(project.layout, 0))).not.toBe(

@@ -1,3 +1,4 @@
+import { restoreLyricZone } from '@shared/lyrics'
 import {
   DEFAULT_LAYOUT,
   migrateCanvasFx,
@@ -157,16 +158,38 @@ export function restoreLayout(incoming: ProjectLayout): ProjectLayout {
     return {
       ...sceneOf(base),
       ...sceneOf(l),
-      background: { ...base.background, ...l.background },
-      mainImage: { ...base.mainImage, ...l.mainImage },
+      background: {
+        ...base.background,
+        ...l.background,
+        fx: { ...base.background.fx, ...l.background?.fx }
+      },
+      mainImage: {
+        ...base.mainImage,
+        ...l.mainImage,
+        fx: { ...base.mainImage.fx, ...l.mainImage?.fx }
+      },
       texts: {
-        songTitle: { ...base.texts.songTitle, ...l.texts.songTitle },
-        artist: { ...base.texts.artist, ...l.texts.artist },
-        extraTexts: l.texts.extraTexts ?? {}
+        songTitle: {
+          ...base.texts.songTitle,
+          ...l.texts?.songTitle,
+          entry: { ...base.texts.songTitle.entry, ...l.texts?.songTitle?.entry }
+        },
+        artist: {
+          ...base.texts.artist,
+          ...l.texts?.artist,
+          entry: { ...base.texts.artist.entry, ...l.texts?.artist?.entry }
+        },
+        extraTexts: Object.fromEntries(
+          Object.entries(l.texts?.extraTexts ?? {}).map(([id, text]) => [
+            id,
+            { ...text, entry: { ...base.texts.songTitle.entry, ...text.entry } }
+          ])
+        )
       },
       visualizer: { ...base.visualizer, ...l.visualizer },
       export: { ...base.export, ...l.export },
       beat: { ...base.beat, ...l.beat },
+      lyricZone: restoreLyricZone(l.lyricZone),
       canvasFx: migrateCanvasFx(l.canvasFx ?? base.canvasFx),
       introOutro: { ...base.introOutro, ...l.introOutro },
       audio: { ...base.audio, ...l.audio },

@@ -1,4 +1,11 @@
-import { memo, useMemo } from 'react'
+import { lyricOverlaps } from '@shared/lyrics'
+import {
+  EffectPreview,
+  previewLayout,
+  type SliderDraft,
+  type PreviewControls
+} from './effectPreview'
+import { memo, useMemo, useState } from 'react'
 import { t } from '@shared/i18n'
 import { SUBTITLE_ZONE_Y, defaultLayerOrder } from '@shared/layout'
 import type { ProjectController } from '../hooks/useProject'
@@ -127,138 +134,177 @@ export function EditorWorkspace({
       }) satisfies Partial<CanvasStageProps>,
     [updateText, updateTextLayer, updateVisualizer, updateOverlayLayer, stageRef]
   )
-  const subzoneWarning = project.layout.mainImage.rect.y > SUBTITLE_ZONE_Y
+  const [draft, setDraft] = useState<SliderDraft | null>(null)
+  const [muted, setMuted] = useState(() => new Set<string>())
+  const [session, setSession] = useState(project.previewSession)
+  if (session !== project.previewSession) {
+    setSession(project.previewSession)
+    setDraft(null)
+    setMuted(new Set())
+  }
+  const controls = useMemo<PreviewControls>(
+    () => ({
+      setDraft,
+      muted,
+      toggle: (path) =>
+        setMuted((prev) => {
+          const next = new Set(prev)
+          if (!next.delete(path)) next.add(path)
+          return next
+        }),
+      restore: () => setMuted(new Set())
+    }),
+    [muted]
+  )
+  const rendered = useMemo(
+    () => previewLayout(canvasLayout, draft, muted),
+    [canvasLayout, draft, muted]
+  )
+  const overlaps = lyricOverlaps(rendered)
+  const warnings = layerRows
+    .filter((row) => overlaps.has(row.id))
+    .map((row) => t(row.nameKey, 'nameArg' in row ? row.nameArg : undefined))
+  const subzoneWarning =
+    !canvasLayout.lyricZone?.enabled && project.layout.mainImage.rect.y > SUBTITLE_ZONE_Y
   return (
     <div className="app-body">
       <div className="app-main-row">
-        <SidePanel
-          customFontFamily={project.assets.fontFile ? customFont.family : null}
-          customFontName={customFont.name}
-          onPickFont={project.setFontFile}
-          layerRows={layerRows}
-          snapEnabled={project.layout.editor.snapEnabled}
-          onLayerToggleHidden={(id) =>
-            project.updateLayerState(id, {
-              hidden: !(edit.view.layers?.find((l) => l.id === id)?.hidden ?? false)
-            })
-          }
-          onLayerToggleLocked={(id) =>
-            project.updateLayerState(id, {
-              locked: !(edit.view.layers?.find((l) => l.id === id)?.locked ?? false)
-            })
-          }
-          onLayerMove={(id, dir) => project.moveLayerState(id, dir)}
-          onSnapToggle={(v) => project.updateEditor({ snapEnabled: v })}
-          overlayLayers={panelView.overlayLayers}
-          overlayImageUrls={overlayUrls}
-          selectedId={selectedId}
-          onOverlaySelect={setSelectedId}
-          onOverlayAdd={project.addOverlayLayer}
-          onOverlayPickImage={project.setOverlayFile}
-          onOverlayUpdate={project.updateOverlayLayer}
-          onOverlayRemove={project.removeOverlayLayer}
-          pendingTab={pendingTab}
-          onOverlayMove={project.moveOverlayLayer}
-          onAddOverlay={addOverlay}
-          onAddText={addText}
-          onRemoveLayer={removeLayer}
-          songTitle={project.layout.texts.songTitle.text}
-          artist={project.layout.texts.artist.text}
-          extraTexts={panelView.texts.extraTexts ?? {}}
-          selectedExtraTextId={selectedTextId}
-          onSelectExtraText={setSelectedTextId}
-          onExtraTextChange={project.updateTextLayer}
-          onExtraTextAdd={project.addTextLayer}
-          onExtraTextRemove={project.removeTextLayer}
-          coverUrl={project.assets.coverUrl}
-          coverFile={project.assets.coverFile}
-          audioFile={project.assets.audioFile}
-          fileError={project.fileError}
-          onSongTitleChange={(t) => project.updateTextGlobal('songTitle', { text: t })}
-          onArtistChange={(t) => project.updateTextGlobal('artist', { text: t })}
-          onCoverFile={(f) => void project.setCoverFile(f)}
-          onAudioFile={(f) => void project.setAudioFile(f)}
-          audioStatus={pb.status}
-          audioError={pb.error}
-          audioWarning={pb.warning}
-          duration={pb.duration}
-          timelineDuration={pb.timelineDuration}
-          currentTime={pb.currentTime}
-          isPlaying={pb.isPlaying}
-          audioFileName={project.assets.audioFile?.name ?? null}
-          onPlay={pb.play}
-          onPause={pb.pause}
-          onSeek={seekWithClear}
-          mainImage={panelView.mainImage}
-          onMainImageChange={project.updateMainImage}
-          background={panelView.background}
-          bgUrl={project.assets.bgUrl}
-          bgFile={project.assets.bgFile}
-          onBackgroundChange={project.updateBackground}
-          onBgFile={(f) => void project.setBgFile(f)}
-          onClearBg={project.clearBgImage}
-          songTitleCfg={panelView.texts.songTitle}
-          artistCfg={panelView.texts.artist}
-          onSongTitleCfgChange={(x) => project.updateText('songTitle', x)}
-          onArtistCfgChange={(x) => project.updateText('artist', x)}
-          visualizer={panelView.visualizer}
-          onVisualizerChange={project.updateVisualizer}
-          backgroundFx={panelView.background.fx}
-          imageFx={panelView.mainImage.fx}
-          songTitleEntry={panelView.texts.songTitle.entry}
-          artistEntry={panelView.texts.artist.entry}
-          canvasFx={panelView.canvasFx}
-          introOutro={panelView.introOutro}
-          onBackgroundFxChange={project.updateBackgroundFx}
-          onImageFxChange={project.updateImageFx}
-          onSongTitleEntryChange={(x) => project.updateTextEntry('songTitle', x)}
-          onArtistEntryChange={(x) => project.updateTextEntry('artist', x)}
-          onCanvasFxChange={project.updateCanvasFx}
-          onIntroOutroChange={project.updateIntroOutro}
-          audio={project.layout.audio}
-          onAudioChange={project.updateAudioEngine}
-          beat={panelView.beat}
-          visualizerForBeat={panelView.visualizer}
-          onBeatFxChange={project.updateBeatFx}
-          onVisualizerForBeatChange={project.updateVisualizer}
-          onDetectMusicStart={pb.detectMusicStart}
-          editLabel={edit.label}
-          editIsSegment={edit.isSegment}
-          onEditGlobal={() => {
-            project.setEditSegment(null)
-            setKfSelT(null)
-          }}
-          onKfClear={() => setKfSelT(null)}
-          kfSegId={edit.segId}
-          kfSegStartSec={editKfSeg?.startSec ?? 0}
-          kfSegEndSec={editKfSeg?.endSec ?? 0}
-          kfDurationSec={pb.duration}
-          kfTracks={editKfSeg?.keyframes ?? project.layout.timeline?.keyframes ?? []}
-          kfView={panelView}
-          onKfTracksChange={(tracks) => {
-            // 1.1.0 #3：未选段 = 全局基线轨道（整曲绝对 t）；选段 = 段级轨道
-            if (edit.segId) project.updateSegmentTracks(edit.segId, tracks)
-            else project.updateDocKeyframes(tracks)
-          }}
-          kfSelT={kfSelT}
-          onKfSelTChange={setKfSelT}
-          kfAuto={kfAuto}
-          onKfAutoChange={setKfAuto}
-          kfFrameSlots={editKfSeg?.frameSlots ?? project.layout.timeline?.frameSlots ?? []}
-          onKfFrameSlotsChange={(slots) => {
-            if (edit.segId) project.updateFrameSlots(edit.segId, slots)
-            else project.updateFrameSlots(null, slots)
-          }}
-          onKfAddEmptyFrame={(tAbs) => project.addEmptyFrame(edit.segId, tAbs)}
-          kfTransitionIn={editKfSeg?.transitionIn ?? null}
-          kfTransitionOut={editKfSeg?.transitionOut ?? null}
-          onKfTransitionChange={(boundary, patch) => {
-            if (edit.segId) project.updateSegmentTransition(edit.segId, boundary, patch)
-          }}
-        />
+        <EffectPreview.Provider value={controls}>
+          <SidePanel
+            customFontFamily={project.assets.fontFile ? customFont.family : null}
+            customFontName={customFont.name}
+            onPickFont={project.setFontFile}
+            layerRows={layerRows}
+            snapEnabled={project.layout.editor.snapEnabled}
+            onLayerToggleHidden={(id) =>
+              project.updateLayerState(id, {
+                hidden: !(edit.view.layers?.find((l) => l.id === id)?.hidden ?? false)
+              })
+            }
+            onLayerToggleLocked={(id) =>
+              project.updateLayerState(id, {
+                locked: !(edit.view.layers?.find((l) => l.id === id)?.locked ?? false)
+              })
+            }
+            onLayerMove={(id, dir) => project.moveLayerState(id, dir)}
+            onSnapToggle={(v) => project.updateEditor({ snapEnabled: v })}
+            overlayLayers={panelView.overlayLayers}
+            overlayImageUrls={overlayUrls}
+            selectedId={selectedId}
+            onOverlaySelect={setSelectedId}
+            onOverlayAdd={project.addOverlayLayer}
+            onOverlayPickImage={project.setOverlayFile}
+            onOverlayUpdate={project.updateOverlayLayer}
+            onOverlayRemove={project.removeOverlayLayer}
+            pendingTab={pendingTab}
+            onOverlayMove={project.moveOverlayLayer}
+            onAddOverlay={addOverlay}
+            onAddText={addText}
+            onRemoveLayer={removeLayer}
+            songTitle={project.layout.texts.songTitle.text}
+            artist={project.layout.texts.artist.text}
+            extraTexts={panelView.texts.extraTexts ?? {}}
+            selectedExtraTextId={selectedTextId}
+            onSelectExtraText={setSelectedTextId}
+            onExtraTextChange={project.updateTextLayer}
+            onExtraTextAdd={project.addTextLayer}
+            onExtraTextRemove={project.removeTextLayer}
+            coverUrl={project.assets.coverUrl}
+            coverFile={project.assets.coverFile}
+            audioFile={project.assets.audioFile}
+            fileError={project.fileError}
+            onSongTitleChange={(t) => project.updateTextGlobal('songTitle', { text: t })}
+            onArtistChange={(t) => project.updateTextGlobal('artist', { text: t })}
+            onCoverFile={(f) => void project.setCoverFile(f)}
+            onAudioFile={(f) => void project.setAudioFile(f)}
+            audioStatus={pb.status}
+            audioError={pb.error}
+            audioWarning={pb.warning}
+            duration={pb.duration}
+            timelineDuration={pb.timelineDuration}
+            currentTime={pb.currentTime}
+            isPlaying={pb.isPlaying}
+            audioFileName={project.assets.audioFile?.name ?? null}
+            onPlay={pb.play}
+            onPause={pb.pause}
+            onSeek={seekWithClear}
+            mainImage={panelView.mainImage}
+            onMainImageChange={project.updateMainImage}
+            background={panelView.background}
+            bgUrl={project.assets.bgUrl}
+            bgFile={project.assets.bgFile}
+            onBackgroundChange={project.updateBackground}
+            onBgFile={(f) => void project.setBgFile(f)}
+            onClearBg={project.clearBgImage}
+            songTitleCfg={panelView.texts.songTitle}
+            artistCfg={panelView.texts.artist}
+            onSongTitleCfgChange={(x) => project.updateText('songTitle', x)}
+            onArtistCfgChange={(x) => project.updateText('artist', x)}
+            visualizer={panelView.visualizer}
+            onVisualizerChange={project.updateVisualizer}
+            backgroundFx={panelView.background.fx}
+            imageFx={panelView.mainImage.fx}
+            songTitleEntry={panelView.texts.songTitle.entry}
+            artistEntry={panelView.texts.artist.entry}
+            onLyricZoneChange={project.updateLyricZone}
+            canvasFx={panelView.canvasFx}
+            introOutro={panelView.introOutro}
+            onBackgroundFxChange={project.updateBackgroundFx}
+            onImageFxChange={project.updateImageFx}
+            onSongTitleEntryChange={(x) => project.updateTextEntry('songTitle', x)}
+            onArtistEntryChange={(x) => project.updateTextEntry('artist', x)}
+            onCanvasFxChange={project.updateCanvasFx}
+            onIntroOutroChange={project.updateIntroOutro}
+            audio={project.layout.audio}
+            onAudioChange={project.updateAudioEngine}
+            beat={panelView.beat}
+            visualizerForBeat={panelView.visualizer}
+            onBeatFxChange={project.updateBeatFx}
+            onVisualizerForBeatChange={project.updateVisualizer}
+            onDetectMusicStart={pb.detectMusicStart}
+            editLabel={edit.label}
+            editIsSegment={edit.isSegment}
+            onEditGlobal={() => {
+              project.setEditSegment(null)
+              setKfSelT(null)
+            }}
+            onKfClear={() => setKfSelT(null)}
+            kfSegId={edit.segId}
+            kfSegStartSec={editKfSeg?.startSec ?? 0}
+            kfSegEndSec={editKfSeg?.endSec ?? 0}
+            kfDurationSec={pb.duration}
+            kfTracks={editKfSeg?.keyframes ?? project.layout.timeline?.keyframes ?? []}
+            kfView={panelView}
+            onKfTracksChange={(tracks) => {
+              // 1.1.0 #3：未选段 = 全局基线轨道（整曲绝对 t）；选段 = 段级轨道
+              if (edit.segId) project.updateSegmentTracks(edit.segId, tracks)
+              else project.updateDocKeyframes(tracks)
+            }}
+            kfSelT={kfSelT}
+            onKfSelTChange={setKfSelT}
+            kfAuto={kfAuto}
+            onKfAutoChange={setKfAuto}
+            kfFrameSlots={editKfSeg?.frameSlots ?? project.layout.timeline?.frameSlots ?? []}
+            onKfFrameSlotsChange={(slots) => {
+              if (edit.segId) project.updateFrameSlots(edit.segId, slots)
+              else project.updateFrameSlots(null, slots)
+            }}
+            onKfAddEmptyFrame={(tAbs) => project.addEmptyFrame(edit.segId, tAbs)}
+            kfTransitionIn={editKfSeg?.transitionIn ?? null}
+            kfTransitionOut={editKfSeg?.transitionOut ?? null}
+            onKfTransitionChange={(boundary, patch) => {
+              if (edit.segId) project.updateSegmentTransition(edit.segId, boundary, patch)
+            }}
+          />
+        </EffectPreview.Provider>
         <main className="canvas-wrap">
+          {muted.size > 0 && (
+            <button className="fx-restore" type="button" onClick={controls.restore}>
+              {t('fx.restorePreview')}
+            </button>
+          )}
           <PreviewStage
-            layout={canvasLayout}
+            layout={rendered}
             coverElement={project.assets.coverElement}
             bgElement={project.assets.bgElement}
             selectedId={selectedId}
@@ -275,6 +321,11 @@ export function EditorWorkspace({
             mediaDurationSec={pb.duration}
             playTimeRef={playTimeRef}
           />
+          {warnings.length > 0 && (
+            <div className="warn-banner lyric-warning">
+              {t('fx.lyricWarning', { names: warnings.join(' · ') })}
+            </div>
+          )}
           {subzoneWarning && <div className="warn-banner">{t('canvas.subtitleZoneWarn')}</div>}
         </main>
       </div>

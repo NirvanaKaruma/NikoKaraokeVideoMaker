@@ -3,7 +3,7 @@
  * 字号/位置/透明度/字号色/描边/辉光/Ken Burns/呼吸等数值与颜色类。
  * 路径全部对应 ProjectLayout 真实字段（单测用 DEFAULT_LAYOUT 逐一校验存在性+类型）。
  */
-import { DEFAULT_LAYOUT, type ProjectLayout } from './layout'
+import { DEFAULT_LAYOUT, type ProjectLayout, type ParticlePreset } from './layout'
 import { getByPath, overlayPathPrefix } from './timeline'
 
 export interface KeyframeCatalogEntry {
@@ -30,6 +30,22 @@ export interface KeyframeCatalogEntry {
   autoKf?: boolean
 }
 
+export const SPECTRUM_OPTIONS = (
+  ['bars', 'radial', 'wave', 'area', 'dots', 'flow', 'mirror', 'neon', 'doubleRing'] as const
+).map((value) => ({
+  value,
+  labelKey: 'visualizer.style' + value[0].toUpperCase() + value.slice(1)
+}))
+export const PARTICLE_OPTIONS = [
+  { value: 'snow', labelKey: 'fx.beat.presetSnow' },
+  { value: 'sakura', labelKey: 'fx.beat.presetSakura' },
+  { value: 'star', labelKey: 'fx.beat.presetStar' },
+  { value: 'bubble', labelKey: 'fx.beat.presetBubble' },
+  { value: 'rain', labelKey: 'fx.beat.presetRain' },
+  { value: 'firefly', labelKey: 'fx.beat.presetFirefly' },
+  { value: 'spark', labelKey: 'fx.beat.presetSpark' },
+  { value: 'dust', labelKey: 'fx.beat.presetDust' }
+] satisfies { value: ParticlePreset; labelKey: string }[]
 const N = (
   path: string,
   labelKey: string,
@@ -52,7 +68,21 @@ const CHOICE = (
   options: { value: string; labelKey: string }[]
 ): KeyframeCatalogEntry => ({ path, labelKey, kind: 'choice', min: 0, max: 1, step: 1, options })
 
+export const ENTRY_TYPES = (
+  ['none', 'fade', 'slide', 'typewriter', 'bounce', 'blurIn', 'charFade', 'shine'] as const
+).map((value) => ({ value, labelKey: 'fx.entry.' + value }))
+
+export function entryTracks(prefix: string): KeyframeCatalogEntry[] {
+  return [
+    CHOICE(prefix + '.type', 'kf.entryStyle', ENTRY_TYPES),
+    N(prefix + '.durationSec', 'kf.entryDuration', 0.3, 5, 0.1),
+    N(prefix + '.delaySec', 'kf.entryDelay', 0, 5, 0.1)
+  ]
+}
+
 export const KEYFRAME_CATALOG: KeyframeCatalogEntry[] = [
+  ...entryTracks('texts.songTitle.entry'),
+  ...entryTracks('texts.artist.entry'),
   // 文本样式（歌名/作者）
   N('texts.songTitle.style.fontSize', 'kf.songTitleFont', 0.015, 0.5, 0.001, 100),
   N('texts.artist.style.fontSize', 'kf.artistFont', 0.01, 0.3, 0.001, 100),
@@ -71,6 +101,10 @@ export const KEYFRAME_CATALOG: KeyframeCatalogEntry[] = [
   N('mainImage.rect.y', 'kf.mainY', 0, 1, 0.001, 100),
   N('mainImage.rect.w', 'kf.mainW', 0.02, 1, 0.001, 100),
   N('mainImage.rect.h', 'kf.mainH', 0.02, 1, 0.001, 100),
+  N('mainImage.fx.neon', 'kf.mainNeon', 0, 1, 0.01, 100),
+  N('mainImage.fx.chase', 'kf.mainChase', 0, 1, 0.01, 100),
+  N('mainImage.fx.spin', 'kf.mainSpin', -30, 30, 0.1),
+  N('mainImage.fx.shockwave', 'kf.mainShockwave', 0, 1, 0.01, 100),
   N('mainImage.fx.breathe', 'kf.mainBreathe', 0, 1, 0.01, 100),
   N('mainImage.fx.rotateDeg', 'kf.mainRotate', -45, 45, 0.5),
   N('mainImage.fx.glowPulse', 'kf.mainGlowPulse', 0, 1, 0.01, 100),
@@ -90,16 +124,14 @@ export const KEYFRAME_CATALOG: KeyframeCatalogEntry[] = [
     autoKf: false
   },
   // 音乐响应（0.6.0 节拍特效：脉冲/粒子强度与预设——特效同样可按关键帧编排）
+  CHOICE('visualizer.style', 'visualizer.styleLabel', SPECTRUM_OPTIONS),
+  N('lyricZone.height', 'fx.lyricHeight', 0.08, 0.55, 0.01, 100),
+  N('lyricZone.dim', 'fx.lyricDim', 0, 1, 0.01, 100),
+  N('lyricZone.attenuation', 'fx.lyricAttenuation', 0, 1, 0.01, 100),
   N('beat.pulse', 'kf.beatPulse', 0, 1, 0.01, 100),
   N('beat.burst', 'kf.beatBurst', 0, 1, 0.01, 100),
   N('beat.particleDensity', 'kf.beatDensity', 0, 1, 0.01, 100),
-  CHOICE('beat.particlePreset', 'kf.beatPreset', [
-    { value: 'snow', labelKey: 'fx.beat.presetSnow' },
-    { value: 'sakura', labelKey: 'fx.beat.presetSakura' },
-    { value: 'star', labelKey: 'fx.beat.presetStar' },
-    { value: 'bubble', labelKey: 'fx.beat.presetBubble' }
-  ])
-  // 附加层/作者颜色等留后续版本扩展（先保证 v1 清单可测可维护）
+  CHOICE('beat.particlePreset', 'kf.beatPreset', PARTICLE_OPTIONS)
 ]
 
 /** 按路径查目录项（无则 null） */
@@ -140,6 +172,9 @@ export function catalogDiagnostics(): {
  */
 export function collectKeyframePaths(view: ProjectLayout): string[] {
   const paths = KEYFRAME_CATALOG.map((c) => c.path)
+  for (const id of Object.keys(view.texts.extraTexts ?? {})) {
+    paths.push(...entryTracks('texts.extraTexts.' + id + '.entry').map((c) => c.path))
+  }
   for (const id of Object.keys(view.canvasFx?.effects ?? {})) {
     paths.push('canvasFx.effects.' + id + '.strength')
   }

@@ -1,6 +1,7 @@
 import type { RefObject } from 'react'
 import type {
   AudioEngineConfig,
+  LyricZone,
   BackgroundConfig,
   BeatFxConfig,
   CanvasFxConfig,
@@ -49,7 +50,8 @@ export interface ProjectController {
   updateBackgroundFx: (patch: Partial<BackgroundConfig['fx']>) => void
   updateImageFx: (patch: Partial<MainImageConfig['fx']>) => void
   updateTextEntry: (kind: 'songTitle' | 'artist', patch: Partial<TextLayerConfig['entry']>) => void
-  updateCanvasFx: (patch: Partial<CanvasFxConfig>) => void
+  updateLyricZone: (patch: Partial<LyricZone>) => void
+  updateCanvasFx: (patch: Partial<CanvasFxConfig>, strengthId?: string | null) => void
   updateIntroOutro: (patch: Partial<IntroOutroConfig>) => void
   updateBeatFx: (patch: Partial<BeatFxConfig>) => void
   updateAudioEngine: (patch: Partial<AudioEngineConfig>) => void
@@ -73,7 +75,11 @@ export interface ProjectController {
   /** 1.1.1 自定义文本框：新增（右下角默认位），返回 id */
   addTextLayer: () => string
   /** 1.1.1 自定义文本框：改配置（text/style/rect/entry——与歌曲名/作者同构） */
-  updateTextLayer: (id: string, patch: Partial<TextLayerConfig>) => void
+  updateTextLayer: (
+    id: string,
+    patch: Partial<TextLayerConfig>,
+    entryKey?: keyof TextLayerConfig['entry']
+  ) => void
   /** 1.1.1 自定义文本框：删除 */
   removeTextLayer: (id: string) => void
   /** 1.0.0 时间轴段级 API */
@@ -113,6 +119,7 @@ export interface ProjectController {
   /** 1.0.0 自动保存：静默写上次保存路径（无路径 → false，不弹对话框） */
   saveProjectSilent: () => Promise<boolean>
   loadProject: () => Promise<void>
+  previewSession: number
   resetProject: () => void
   undo: () => void
   redo: () => void
@@ -128,5 +135,5 @@ export interface LayoutActions {
   layoutRef: RefObject<ProjectLayout>
   applyLayout: (next: ProjectLayout) => void
   pushHistory: () => void
-  commit: (fn: (l: ProjectLayout) => ProjectLayout) => void
+  commit: (fn: (l: ProjectLayout) => ProjectLayout, targetPath?: string | null) => void
 }

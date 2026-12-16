@@ -160,6 +160,48 @@ export function installExportSmoke({
     project.updateBeatFx({ pulse: 0.8, burst: 1, particlePreset: 'snow', particleDensity: 0.6 })
     // 差分实验：smokeFxMode=kb 只开 Ken Burns；kb0 = kb + blur=0（隔离模糊每帧重滤成本）
     const fxMode = new URLSearchParams(window.location.search).get('smokeFxMode')
+    if (fxMode === 'v130') {
+      project.updateLyricZone({ enabled: true, dim: 0.35, attenuation: 0.8 })
+      project.updateImageFx({
+        neon: 0.75,
+        chase: 1,
+        spin: 3,
+        shockwave: 0.7,
+        mask: 'circle',
+        borderColor: '#5bd4ff'
+      })
+      project.updateVisualizer({ style: 'doubleRing', rect: { x: 0.59, y: 0.35, w: 0.29, h: 0.4 } })
+      // 同一视频内切换全部新增频谱与粒子，覆盖分段切换和动态轨道。
+      project.updateDocKeyframes([
+        {
+          path: 'visualizer.style',
+          frames: ['mirror', 'neon', 'doubleRing'].map((value, i) => ({
+            t: i * 1.55,
+            value,
+            easing: 'hold' as const
+          }))
+        },
+        {
+          path: 'beat.particlePreset',
+          frames: ['rain', 'firefly', 'spark', 'dust'].map((value, i) => ({
+            t: i * 1.25,
+            value,
+            easing: 'hold' as const
+          }))
+        }
+      ])
+      project.updateTextEntry('songTitle', { type: 'shine', durationSec: 3 })
+      project.updateTextEntry('artist', { type: 'charFade', durationSec: 2 })
+      project.updateBeatFx({ particlePreset: 'firefly' })
+      project.updateCanvasFx({
+        effects: {
+          rgbSplit: { type: 'rgbSplit', strength: 0.38 },
+          glitch: { type: 'glitch', strength: 0.4 },
+          bloom: { type: 'bloom', strength: 0.65 },
+          shake: { type: 'shake', strength: 0.45 }
+        }
+      })
+    }
     if (fxMode === 'kb' || fxMode === 'kb0') {
       project.updateBackgroundFx({ kenBurns: 0.05, kenBurnsDuration: 30, bassBrightness: 0 })
       project.updateImageFx({ breathe: 0, rotateDeg: 0, glowPulse: 0, border: 0 })
@@ -220,6 +262,7 @@ export function installExportSmoke({
       ;(results[results.length - 1] as { layerMs?: unknown }).layerMs = stats
     }
     delete win2.__nikoLayerMs
+    if (fxMode === 'v130') project.updateDocKeyframes([])
     project.removeOverlayLayer(fxOvId)
     project.setFontFile(null)
     // 0.7.0 音频工程端到端：lead 2s + fade 0.5s（视频总长 = 音频 + 2s；黑场/标题卡填充）

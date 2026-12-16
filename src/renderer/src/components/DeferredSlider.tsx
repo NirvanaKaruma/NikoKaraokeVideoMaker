@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { EffectPreview, defaultParameter } from './effectPreview'
+import { useState, useContext, useEffect } from 'react'
 import { formatSliderValue, nudgeSliderValue, parseSliderInput } from '@shared/slider'
 import { useLocale } from '../hooks/useLocale'
 
@@ -14,6 +15,7 @@ interface DeferredSliderProps {
   unitScale?: number
   onCommit: (v: number) => void
   /** P3b 关键帧菱形入口：提供 path 时本行显示打帧按钮 */
+  previewPath?: string
   kfPath?: string
   /** 该路径是否已有关键帧（菱形点亮） */
   kfHas?: boolean
@@ -21,12 +23,18 @@ interface DeferredSliderProps {
 }
 
 /**
- * 延迟提交滑块（性能优化）：拖动过程中只更新本地草稿（仅标签重渲染），
- * 松开鼠标 / 键盘操作结束 / 失焦时才把值提交给父级触发画布重绘。
+ * 松开滑块、结束键盘操作或失焦时一次提交。指定 previewPath 时草稿同步到预览。
  * 0.9.0：右侧新增数字输入框（显示单位值，↑/↓ 步进微调，Shift×10，回车/失焦提交；同步钳制）。
  */
 export function DeferredSlider(props: DeferredSliderProps): React.JSX.Element {
   const { t } = useLocale()
+  const preview = useContext(EffectPreview)
+  const setPreview = preview?.setDraft
+  const path = props.previewPath
+  useEffect(() => {
+    if (!path || !setPreview) return
+    return () => setPreview(null)
+  }, [path, setPreview])
   const [draft, setDraft] = useState<number | null>(null)
   const [text, setText] = useState<string | null>(null)
   const unit = props.unitScale ?? 1
@@ -36,6 +44,7 @@ export function DeferredSlider(props: DeferredSliderProps): React.JSX.Element {
 
   const commit = (): void => {
     if (draft != null) {
+      if (path) setPreview?.(null)
       props.onCommit(draft)
       setDraft(null)
     }
@@ -64,6 +73,24 @@ export function DeferredSlider(props: DeferredSliderProps): React.JSX.Element {
     <label className="field">
       <span className="field-label">
         <span>{props.label(shown)}</span>
+        {path && (
+          <button
+            type="button"
+            className="fx-reset"
+            disabled={props.disabled}
+            title={t('fx.resetParameter')}
+            aria-label={t('fx.resetParameter')}
+            onClick={(e) => {
+              e.preventDefault()
+              setDraft(null)
+              setText(null)
+              setPreview?.(null)
+              props.onCommit(defaultParameter(path))
+            }}
+          >
+            ↺
+          </button>
+        )}
         {props.kfPath && props.onKfAdd && (
           <button
             type="button"
@@ -87,7 +114,11 @@ export function DeferredSlider(props: DeferredSliderProps): React.JSX.Element {
           step={step}
           value={shown}
           disabled={props.disabled}
-          onChange={(e) => setDraft(Number(e.target.value))}
+          onChange={(e) => {
+            const value = Number(e.target.value)
+            setDraft(value)
+            if (path) setPreview?.({ path, value })
+          }}
           onPointerUp={commit}
           onPointerCancel={commit}
           onKeyUp={commit}

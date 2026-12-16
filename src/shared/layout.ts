@@ -115,6 +115,25 @@ export interface LayerItem {
   locked: boolean
 }
 
+/** 底部歌词安全区。辅助线只在预览可见；压暗与后期衰减进入成片。 */
+export interface LyricZone {
+  enabled: boolean
+  guides: boolean
+  lines: 1 | 2 | 3
+  height: number
+  dim: number
+  attenuation: number
+}
+
+export const DEFAULT_LYRIC_ZONE: LyricZone = {
+  enabled: false,
+  guides: true,
+  lines: 2,
+  height: 0.24,
+  dim: 0,
+  attenuation: 0
+}
+
 /** 0.9.0 编辑器选项 */
 export interface EditorConfig {
   /** 吸附对齐线（默认开） */
@@ -131,6 +150,11 @@ export interface ImageFxConfig {
   rotateDeg: number
   /** 发光脉冲 0–1（0=关；0–1 强度） */
   glowPulse: number
+  /** 1.3 封面装饰，缺省 0。spin 为每分钟转数，负值反向。 */
+  neon?: number
+  chase?: number
+  spin?: number
+  shockwave?: number
   /** 形状遮罩：none=关 | circle=圆形 | star=星形 */
   mask: 'none' | 'circle' | 'star'
   /** 边框装饰线宽（相对画布高 0–1；0=关） */
@@ -142,15 +166,16 @@ export interface ImageFxConfig {
 /** 文本入场动画（0.5.0） */
 export interface TextEntryConfig {
   /** none=无（默认，连续显示）| fade=淡入 | slide=滑入 | typewriter=打字机 | bounce=逐字弹跳 */
-  type: 'none' | 'fade' | 'slide' | 'typewriter' | 'bounce'
+  type: 'none' | 'fade' | 'slide' | 'typewriter' | 'bounce' | 'blurIn' | 'charFade' | 'shine'
   /** 动画时长秒（0.3–5；默认 1.2） */
   durationSec: number
   /** 相对播放起点的延迟秒（默认 0） */
   delaySec: number
 }
 
-/** 可视化形态：bars=柱形（默认，历史行为）；radial/wave/area/dots/flow=可选形态（0.4.0） */
-export type VisualizerStyle = 'bars' | 'radial' | 'wave' | 'area' | 'dots' | 'flow'
+/** 新工程默认沿用 bars 柱形，形态可用关键帧切换。 */
+export type VisualizerStyle =
+  'bars' | 'radial' | 'wave' | 'area' | 'dots' | 'flow' | 'mirror' | 'neon' | 'doubleRing'
 
 export interface VisualizerConfig {
   style: VisualizerStyle
@@ -204,7 +229,17 @@ export interface TextLayerConfig {
 
 /** 全局后期特效类型（1.2.0 列表化）——渲染顺序固定：灰调 → 暗角 → 颗粒 → 扫描线 → 踩点闪光 → 光漏 → 乐拍闪光 */
 export type CanvasFxType =
-  'vignette' | 'grain' | 'scanline' | 'beatFlash' | 'lightLeak' | 'grayscale' | 'beatScreenFlash'
+  | 'vignette'
+  | 'grain'
+  | 'scanline'
+  | 'beatFlash'
+  | 'lightLeak'
+  | 'grayscale'
+  | 'beatScreenFlash'
+  | 'rgbSplit'
+  | 'glitch'
+  | 'bloom'
+  | 'shake'
 
 /** 特效条目：type + 强度 0–1 */
 export interface CanvasFxItem {
@@ -231,7 +266,11 @@ export const PRESET_FX_IDS: Record<CanvasFxType, string> = {
   beatFlash: 'beatFlash',
   lightLeak: 'lightLeak',
   grayscale: 'grayscale',
-  beatScreenFlash: 'beatScreenFlash'
+  beatScreenFlash: 'beatScreenFlash',
+  rgbSplit: 'rgbSplit',
+  glitch: 'glitch',
+  bloom: 'bloom',
+  shake: 'shake'
 }
 
 /** 默认特效集（1.2.0 用户确认：预置 5 项现有特效为 0——界面上可见但全关） */
@@ -298,11 +337,16 @@ export const CANVAS_FX_TYPES: CanvasFxType[] = [
   'beatFlash',
   'lightLeak',
   'grayscale',
-  'beatScreenFlash'
+  'beatScreenFlash',
+  'rgbSplit',
+  'glitch',
+  'bloom',
+  'shake'
 ]
 
 /** 粒子预设（0.6.0） */
-export type ParticlePreset = 'snow' | 'sakura' | 'star' | 'bubble'
+export type ParticlePreset =
+  'snow' | 'sakura' | 'star' | 'bubble' | 'rain' | 'firefly' | 'spark' | 'dust'
 
 /** 音频工程（0.7.0，默认全 0 = 与 0.6.5 输出一致）：
  * leadMs = 前导留白：导出视频帧 +前导、黑场/标题卡填充；预览播放同时间轴（所见即所得），
@@ -398,6 +442,7 @@ export interface SceneLayout {
   visualizer: VisualizerConfig
   /** 全局后期叠加（0.5.0） */
   canvasFx: CanvasFxConfig
+  lyricZone: LyricZone
   /** 片头/片尾（0.5.0） */
   introOutro: IntroOutroConfig
   /** 音乐响应（0.6.0） */
@@ -452,6 +497,10 @@ export const DEFAULT_LAYOUT: ProjectLayout = {
       breathePeriod: 4,
       rotateDeg: 0,
       glowPulse: 0,
+      neon: 0,
+      chase: 0,
+      spin: 0,
+      shockwave: 0,
       mask: 'none',
       border: 0,
       borderColor: '#ffffff'
@@ -521,6 +570,7 @@ export const DEFAULT_LAYOUT: ProjectLayout = {
     beatLeadSec: 0
   },
   canvasFx: defaultCanvasFxConfig(),
+  lyricZone: { ...DEFAULT_LYRIC_ZONE },
   introOutro: { introFade: 0, introTitleCard: 0, outroFade: 0 },
   beat: { pulse: 0, burst: 0, particlePreset: 'snow', particleDensity: 0 },
   audio: { leadMs: 0, fadeInSec: 0, fadeOutSec: 0 },
@@ -553,11 +603,15 @@ export function hasCustomLayerOrder(layout: ProjectLayout): boolean {
   return false
 }
 
+function movingOutline(fx: ImageFxConfig): boolean {
+  return (fx.spin ?? 0) !== 0 || (fx.chase ?? 0) > 0 || (fx.shockwave ?? 0) > 0
+}
 /** 0.9.0 动效快照：是否存在随时间变化的特效（无 → 导出走静态缓存快速路径，输出与 0.4.0 一致） */
 export function hasDynamicFx(layout: ProjectLayout): boolean {
   const b = layout.background.fx
   if (b.kenBurns > 0 || b.bassBrightness > 0 || b.bassHue > 0) return true
   const i = layout.mainImage.fx
+  if (movingOutline(i)) return true
   if (i.breathe > 0 || i.rotateDeg > 0 || i.glowPulse > 0) return true
   if (layout.texts.songTitle.entry.type !== 'none' || layout.texts.artist.entry.type !== 'none')
     return true
@@ -568,7 +622,12 @@ export function hasDynamicFx(layout: ProjectLayout): boolean {
   // 0.8.0 附加层：任一层有随时间动画（呼吸/旋转/发光/入场）→ 动态路径（mask/border 为静态装饰，不算）
   if (
     (layout.overlayLayers ?? []).some(
-      (o) => o.fx.breathe > 0 || o.fx.rotateDeg > 0 || o.fx.glowPulse > 0 || o.entry.type !== 'none'
+      (o) =>
+        movingOutline(o.fx) ||
+        o.fx.breathe > 0 ||
+        o.fx.rotateDeg > 0 ||
+        o.fx.glowPulse > 0 ||
+        o.entry.type !== 'none'
     )
   ) {
     return true

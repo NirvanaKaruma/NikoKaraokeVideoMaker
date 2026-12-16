@@ -174,7 +174,7 @@ export function bandEnergySmoothed(
 }
 
 /** 入场动画类型（0.5.0）：none=无；fade/slide/typewriter/bounce 见 entryProgress 族 */
-export type EntryStyle = 'none' | 'fade' | 'slide' | 'typewriter' | 'bounce'
+export type EntryStyle = import('./layout').TextEntryConfig['type']
 
 /** 入场进度（含延迟）：t ≤ delay → 0；t ≥ delay+duration → 1；其间线性推进。
  * 纯时刻函数 → 预览 rAF 与导出逐帧同值（30/60fps 一致）。 */
@@ -290,7 +290,7 @@ export interface BarGeometry {
   rotation: number
 }
 
-export type VizStyle = 'bars' | 'radial' | 'wave' | 'area' | 'dots' | 'flow'
+export type VizStyle = import('./layout').VisualizerStyle
 
 /** 柱形（矩形几何）；radial 为楔形（wedgeGeometry）；wave/area/flow 为连续折线；dots 为点阵 */
 export function barGeometry(

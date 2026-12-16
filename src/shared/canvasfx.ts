@@ -6,6 +6,7 @@
  * 同一 tSec 无论 30fps 还是 60fps 网格都得到相同画面。
  */
 import { beatEnvelope, beatEnvelopeCurve, energyAttack, seededRng, type BandEnergies } from './fx'
+import { drawScenePostFx, type ScenePostFx } from './scenePostFx'
 
 /** 颗粒纹理种子（静态纹理只生成一次） */
 const GRAIN_TEX_SEED = 424242
@@ -29,8 +30,8 @@ export function flashIntensity(
   return Math.min(1, energyAttack(energy, t, 'bass', 0.15) * strength * 1.2)
 }
 
-/** 绘制全部叠加（按 灰调→暗角→颗粒→扫描线→踩点闪光→漏光→乐拍闪光 顺序；强度 0 自动跳过） */
-export interface CanvasFxDrawOpts {
+/** 场景后期先处理镜头、故障、色差和辉光，再沿用既有叠加顺序。 */
+export interface CanvasFxDrawOpts extends ScenePostFx {
   /** 视觉时间（秒，已含 offset）；颗粒/漏光等漂移用它 */
   t: number
   vignette: number
@@ -118,6 +119,19 @@ export function drawCanvasFx(
 ): void {
   const prevAlpha = ctx.globalAlpha
   const prevComposite = ctx.globalCompositeOperation
+
+  if (o.shake || o.glitch || o.rgbSplit || o.bloom) {
+    const period = o.beatPeriodSec
+    const time = Math.max(0, o.t - (o.beatLeadSec ?? 0))
+    const kick = !o.shake
+      ? 0
+      : period && period > 0
+        ? o.beatsAt
+          ? beatEnvelopeCurve(time, period, 0.18, o.beatsAt)
+          : beatEnvelope(time, period)
+        : flashIntensity(o.energy, o.t, 1)
+    drawScenePostFx(ctx, o, w, h, kick)
+  }
 
   // 0) 灰调（1.2.0）：saturation 合成 —— 把彩色压向灰度；strength 0→1 = 0→100% 灰度化
   // ⚠ 源色必须用中性灰（hsl(0,0%,50%) 饱和度=0），saturation 模式取「源饱和度」作用于目标——

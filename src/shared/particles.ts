@@ -15,6 +15,8 @@ export interface Particle {
   color: string
   /** true = 画成空心气泡（stroke） */
   hollow: boolean
+  streak?: { x: number; y: number }
+  halo?: number
 }
 
 interface PresetMeta {
@@ -32,10 +34,24 @@ const PRESET_SEED: Record<ParticlePreset, number> = {
   snow: 11,
   sakura: 22,
   star: 33,
-  bubble: 44
+  bubble: 44,
+  rain: 55,
+  firefly: 66,
+  spark: 77,
+  dust: 88
 }
 
 const META: Record<ParticlePreset, PresetMeta> = {
+  rain: { colors: ['#b2d9ff', '#c9e9ff'], base: 178, rmin: 0.55, rmax: 1.65, sway: 0 },
+  spark: { colors: ['#ff7831', '#ffc45a', '#fff4c5'], base: 92, rmin: 1, rmax: 2.8, sway: 0.12 },
+  firefly: {
+    colors: ['#dcff70', '#fff9a1', '#92ffad'],
+    base: 45,
+    rmin: 1.2,
+    rmax: 3.6,
+    sway: 0.06
+  },
+  dust: { colors: ['#ffe7ac', '#fff1df', '#c5dafa'], base: 98, rmin: 0.85, rmax: 4.2, sway: 0.023 },
   snow: { colors: ['#ffffff'], base: 60, rmin: 1.2, rmax: 3.2, sway: 0.04 },
   sakura: {
     colors: ['#ffb7c5', '#ff9eb5', '#ffc9d8', '#ffd3e0'],
@@ -75,6 +91,35 @@ export function particlesAt(
     const phase = rnd() * cycle
     const swayPhase = rnd() * Math.PI * 2
     const color = meta.colors[i % meta.colors.length]
+    if (preset === 'rain' || preset === 'spark' || preset === 'firefly' || preset === 'dust') {
+      const radius = r * (h / 1080) * (1 + boostClamped * 0.5)
+      const speed = preset === 'rain' ? 10 : preset === 'spark' ? 4 : 1
+      const u = ((t * speed + phase) % cycle) / cycle
+      const alpha = Math.min(1, Math.sin(Math.PI * u) * (1 + boostClamped * 0.8))
+      const p: Particle = { x: x0, y: y0, r: radius, alpha, color, hollow: false }
+      if (preset === 'rain') {
+        p.x = ((x0 / w + 1 - 0.105 * u) % 1) * w
+        p.y = u * h
+        p.alpha *= 0.58
+        p.streak = { x: radius * 5, y: -radius * 27 }
+      } else if (preset === 'spark') {
+        const vx = Math.cos(swayPhase) * meta.sway
+        const lift = 0.28 + 0.68 * rnd()
+        p.x += vx * w * u
+        p.y = h * (1.02 - lift * u * (2 - u))
+        p.streak = { x: -vx * radius * 18, y: radius * 12 * lift * (1 - u) }
+        p.halo = 5
+      } else {
+        const fly = preset === 'firefly'
+        const a = 2 * Math.PI * u + swayPhase
+        p.x += w * meta.sway * Math.sin(a + 0.38 * Math.sin(3 * a))
+        p.y = fly ? y0 + 0.06 * h * Math.cos(2 * a) : y0 + h * 0.26 * (0.5 - u)
+        p.alpha *= fly ? 0.66 + 0.34 * Math.cos(5 * a) : 0.42
+        p.halo = fly ? 9 : 3.5
+      }
+      out.push(p)
+      continue
+    }
     if (preset === 'star') {
       // 星空：固定位置闪烁（纯 t 函数）
       const tw = 0.5 + 0.5 * Math.sin(t * 2.4 + swayPhase)
@@ -110,6 +155,29 @@ export function drawParticles(ctx: CanvasRenderingContext2D, particles: Particle
   const prevAlpha = ctx.globalAlpha
   for (const p of particles) {
     ctx.globalAlpha = Math.min(1, p.alpha)
+    if (p.halo) {
+      const r = p.r * p.halo
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r)
+      g.addColorStop(0, p.color + 'ce')
+      g.addColorStop(0.28, p.color + '5c')
+      g.addColorStop(1, p.color + '00')
+      ctx.fillStyle = g
+      ctx.fillRect(p.x - r, p.y - r, 2 * r, 2 * r)
+    }
+    if (p.streak) {
+      const tx = p.x + p.streak.x,
+        ty = p.y + p.streak.y
+      const fade = ctx.createLinearGradient(p.x, p.y, tx, ty)
+      fade.addColorStop(0, p.color)
+      fade.addColorStop(1, p.color + '00')
+      ctx.beginPath()
+      ctx.moveTo(p.x, p.y)
+      ctx.lineTo(tx, ty)
+      ctx.lineWidth = p.r
+      ctx.strokeStyle = fade
+      ctx.stroke()
+      if (!p.halo) continue
+    }
     ctx.beginPath()
     ctx.arc(p.x, p.y, Math.max(0.3, p.r), 0, Math.PI * 2)
     if (p.hollow) {

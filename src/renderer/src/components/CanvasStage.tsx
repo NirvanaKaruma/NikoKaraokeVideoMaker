@@ -45,9 +45,15 @@ function CanvasFxOverlay({
       return
     }
     // 灰调、胶片颗粒和漏光需要真实底色。直接在透明画布上混合会使灰调变成一整块灰色。
-    const needsScene = Object.values(layout.canvasFx.effects).some(
-      (fx) => fx.strength > 0 && ['grayscale', 'grain', 'lightLeak'].includes(fx.type)
-    )
+    const needsScene =
+      (layout.lyricZone?.enabled && layout.lyricZone.attenuation > 0) ||
+      Object.values(layout.canvasFx.effects).some(
+        (fx) =>
+          fx.strength > 0 &&
+          ['grayscale', 'grain', 'lightLeak', 'rgbSplit', 'glitch', 'bloom', 'shake'].includes(
+            fx.type
+          )
+      )
     const layers = needsScene ? [...(stageRef.current?.getLayers() ?? [])] : []
     let lastT = NaN
     const invalidate = (): void => {
@@ -183,6 +189,22 @@ export function CanvasStage(props: CanvasStageProps): React.JSX.Element {
 
   return (
     <div ref={containerRef} className="canvas-container">
+      {layout.lyricZone?.enabled && layout.lyricZone.guides && (
+        <div
+          className="lyric-guide"
+          aria-hidden
+          style={{
+            left: offX,
+            width: LOGICAL_WIDTH * scale,
+            top: offY + LOGICAL_HEIGHT * scale * (1 - layout.lyricZone.height),
+            height: LOGICAL_HEIGHT * scale * layout.lyricZone.height
+          }}
+        >
+          {Array.from({ length: layout.lyricZone.lines }, (_, i) => (
+            <div key={i} />
+          ))}
+        </div>
+      )}
       <CanvasFxOverlay
         stageRef={stageRef}
         layout={layout}

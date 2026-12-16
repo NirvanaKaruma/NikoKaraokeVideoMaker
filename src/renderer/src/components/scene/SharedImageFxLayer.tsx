@@ -1,6 +1,8 @@
+import { drawCoverFx } from './coverFx'
 import type Konva from 'konva'
 import { useEffect, useRef } from 'react'
 import {
+  Shape,
   Circle,
   Group,
   Image as KonvaImage,
@@ -76,6 +78,7 @@ function SharedImageFxLayer({
   layerFxSlotRef?: { current: ((t: number, audioT: number) => void) | null }
 }): React.JSX.Element {
   const fxGroupRef = useRef<Konva.Group>(null)
+  const trimRef = useRef<Konva.Shape>(null)
   const imgRef = useRef<Konva.Image>(null)
 
   // 图片（中心锚定：fxGroup 位于 rect 中心，图片以自身中心为原点，缩放/旋转绕中心）
@@ -174,7 +177,11 @@ function SharedImageFxLayer({
           : 0
       const kick = env * beatPulse * 0.04
       fg.scale({ x: breatheS + kick, y: breatheS + kick })
-      fg.rotation(rotDeg)
+      fg.rotation(rotDeg + (fx.spin ?? 0) * 6 * tt)
+      if (trimRef.current) {
+        const beat = beatPeriodSec ? (beatsAt ? beatsAt(tb) : tb / beatPeriodSec) : tt / 1.35
+        trimRef.current.setAttrs({ clock: tt, beat })
+      }
       // 发光脉冲：shadowBlur 0→强度×60px（2.4s 周期）；无脉冲时关阴影
       const glow =
         fx.glowPulse > 0 ? fx.glowPulse * 60 * (0.5 + 0.5 * Math.sin((twoPi * tt) / 2.4)) : 0
@@ -230,6 +237,7 @@ function SharedImageFxLayer({
     fx.breathe,
     fx.breathePeriod,
     fx.rotateDeg,
+    fx.spin,
     fx.glowPulse,
     beatPulse,
     beatPeriodSec,
@@ -242,6 +250,29 @@ function SharedImageFxLayer({
     <Group ref={fxGroupRef} name="img-kick" x={px.w / 2} y={px.h / 2} opacity={opacity}>
       <Group clipFunc={fx.mask === 'none' ? undefined : clipFn}>{imageNode}</Group>
       {borderNode}
+      {dw > 0 &&
+        dh > 0 &&
+        ((fx.neon ?? 0) > 0 || (fx.chase ?? 0) > 0 || (fx.shockwave ?? 0) > 0) && (
+          <Shape
+            ref={trimRef}
+            listening={false}
+            perfectDrawEnabled={false}
+            sceneFunc={(context, shape) => {
+              const rect = fillMode === 'cover' && fx.mask === 'none'
+              drawCoverFx(
+                context._context,
+                fx,
+                rect ? px.w : dw,
+                rect ? px.h : dh,
+                canvas.height,
+                fx.mask === 'star' ? starPoints(mR, mR * 0.4) : [],
+                shape.getAttr('clock') ?? 0,
+                shape.getAttr('beat') ?? 0,
+                fillMode === 'cover'
+              )
+            }}
+          />
+        )}
     </Group>
   )
 }

@@ -1,6 +1,7 @@
+import { drawSpectrumFx } from './spectrumFx'
 import type Konva from 'konva'
 import { useEffect, useMemo, useRef } from 'react'
-import { Circle, Group, Line as KonvaLine, Rect, Transformer } from 'react-konva'
+import { Shape, Circle, Group, Line as KonvaLine, Rect, Transformer } from 'react-konva'
 import type { KonvaEventObject } from 'konva/lib/Node'
 import {
   type NormRect,
@@ -62,6 +63,7 @@ export function VisualizerLayer({
   const configLocked = locked === true
   const groupRef = useRef<Konva.Group>(null)
   const trRef = useRef<Konva.Transformer>(null)
+  const spectrumRef = useRef<Konva.Shape>(null)
   const barNodes = useRef<(Konva.Rect | null)[]>([])
   const wedgeNodes = useRef<(Konva.Line | null)[]>([])
   const dotGroups = useRef<(Konva.Group | null)[]>([])
@@ -94,6 +96,11 @@ export function VisualizerLayer({
   const applyBars = (next: number[]): void => {
     barsRef.current = next
     const g = groupRef.current?.getLayer()
+    if (spectrumRef.current) {
+      spectrumRef.current.setAttr('levels', next)
+      g?.batchDraw()
+      return
+    }
     if (isLine) {
       if (style === 'flow') {
         const line = lineRef.current
@@ -198,7 +205,7 @@ export function VisualizerLayer({
   // flow 渲染点独占命令式（React 不参与），若不重绘，本次 state 更新会留下
   // "旧包络+新相位"直到下次播放触发。
   useEffect(() => {
-    if (style === 'flow') implRef.current.bars(bars)
+    if (style === 'flow' || spectrumRef.current) implRef.current.bars(bars)
   }, [bars, style])
 
   // 首绘：style/几何变化后，等 refs 绑定完成再跑一次全量更新（React props 不驱动 Line points）。
@@ -253,6 +260,20 @@ export function VisualizerLayer({
   // 命令式更新 → 与播放末帧连续，无突变，也无 React 覆盖风险。
 
   const renderShape = (): React.JSX.Element[] | React.JSX.Element => {
+    if (style === 'mirror' || style === 'neon' || style === 'doubleRing') {
+      return (
+        <Shape
+          ref={spectrumRef}
+          width={px.w}
+          height={px.h}
+          listening={false}
+          perfectDrawEnabled={false}
+          sceneFunc={(context, node) =>
+            drawSpectrumFx(context._context, config, node.getAttr('levels') ?? bars, px.w, px.h)
+          }
+        />
+      )
+    }
     if (isLine) {
       const firstColor = config.colors[0] ?? '#ff5f9e'
       const lastColor = config.colors[config.colors.length - 1] ?? firstColor

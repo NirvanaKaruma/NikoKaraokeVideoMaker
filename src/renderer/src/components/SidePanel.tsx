@@ -19,6 +19,7 @@ import { FxPanel } from './panels/FxPanel'
 import { KeyframePanel } from './panels/KeyframePanel'
 import type {
   AudioEngineConfig,
+  LyricZone,
   BeatFxConfig,
   CanvasFxConfig,
   IntroOutroConfig,
@@ -101,7 +102,11 @@ export interface SidePanelProps {
   extraTexts: Record<string, TextLayerConfig>
   selectedExtraTextId: string | null
   onSelectExtraText: (id: string | null) => void
-  onExtraTextChange: (id: string, patch: Partial<TextLayerConfig>) => void
+  onExtraTextChange: (
+    id: string,
+    patch: Partial<TextLayerConfig>,
+    entryKey?: keyof TextLayerConfig['entry']
+  ) => void
   onExtraTextAdd: () => string
   onExtraTextRemove: (id: string) => void
   // 可视化
@@ -118,7 +123,8 @@ export interface SidePanelProps {
   onImageFxChange: (patch: Partial<MainImageConfig['fx']>) => void
   onSongTitleEntryChange: (patch: Partial<TextLayerConfig['entry']>) => void
   onArtistEntryChange: (patch: Partial<TextLayerConfig['entry']>) => void
-  onCanvasFxChange: (patch: Partial<CanvasFxConfig>) => void
+  onLyricZoneChange: (patch: Partial<LyricZone>) => void
+  onCanvasFxChange: (patch: Partial<CanvasFxConfig>, strengthId?: string | null) => void
   onIntroOutroChange: (patch: Partial<IntroOutroConfig>) => void
   // 音频工程（0.7.0）
   audio: AudioEngineConfig
@@ -303,6 +309,8 @@ export function SidePanel(props: SidePanelProps): React.JSX.Element {
             imageFx={props.imageFx}
             songTitleEntry={props.songTitleEntry}
             artistEntry={props.artistEntry}
+            lyricZone={props.kfView.lyricZone}
+            onLyricZoneChange={props.onLyricZoneChange}
             canvasFx={props.canvasFx}
             introOutro={props.introOutro}
             onBgFxChange={props.onBackgroundFxChange}

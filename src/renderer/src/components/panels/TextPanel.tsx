@@ -1,3 +1,4 @@
+import { EntryBlock } from './FxPanel'
 import type { TextLayerConfig } from '@shared/layout'
 import { useLocale } from '../../hooks/useLocale'
 import { DeferredSlider } from '../DeferredSlider'
@@ -35,7 +36,7 @@ interface StyleControlsProps {
   /** 自定义字体（0.8.0）：注册成功后的家庭名 + 文件名 */
   customFontFamily?: string | null
   customFontName?: string | null
-  onChange: (patch: Partial<TextLayerConfig>) => void
+  onChange: (patch: Partial<TextLayerConfig>, entryKey?: keyof TextLayerConfig['entry']) => void
 }
 
 function StyleControls({
@@ -161,6 +162,19 @@ function StyleControls({
         onKfAdd={kfOps?.addKeyframeAt}
         onCommit={(v) => setStyle({ glowBlur: v })}
       />
+      {kind.startsWith('text:') && (
+        <EntryBlock
+          prefix={kfp('entry')}
+          title={t('fx.entryTitle')}
+          entry={cfg.entry}
+          onChange={(patch) =>
+            onChange(
+              { entry: { ...cfg.entry, ...patch } },
+              Object.keys(patch)[0] as keyof TextLayerConfig['entry']
+            )
+          }
+        />
+      )}
     </div>
   )
 }
@@ -174,7 +188,11 @@ interface TextPanelProps {
   extraTexts: Record<string, TextLayerConfig>
   selectedExtraTextId: string | null
   onSelectExtraText: (id: string | null) => void
-  onExtraTextChange: (id: string, patch: Partial<TextLayerConfig>) => void
+  onExtraTextChange: (
+    id: string,
+    patch: Partial<TextLayerConfig>,
+    entryKey?: keyof TextLayerConfig['entry']
+  ) => void
   /** 1.1.1 增删自定义文本框 */
   onExtraTextAdd: () => string
   onExtraTextRemove: (id: string) => void
@@ -278,7 +296,9 @@ export function TextPanel(props: TextPanelProps): React.JSX.Element {
             customFontFamily={props.customFontFamily}
             customFontName={props.customFontName}
             kfOps={props.kfOps}
-            onChange={(patch) => props.onExtraTextChange(props.selectedExtraTextId!, patch)}
+            onChange={(patch, key) =>
+              props.onExtraTextChange(props.selectedExtraTextId!, patch, key)
+            }
           />
         )}
       </div>

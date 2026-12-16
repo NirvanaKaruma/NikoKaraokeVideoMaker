@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { ProjectLayout } from '@shared/layout'
 import {
   KEYFRAME_CATALOG,
+  entryTracks,
   currentValueAt,
   type KeyframeCatalogEntry
 } from '@shared/keyframeCatalog'
@@ -129,6 +130,9 @@ export function KeyframePanel(props: KeyframePanelProps): React.JSX.Element {
   }))
   const allEntries: KeyframeCatalogEntry[] = [
     ...KEYFRAME_CATALOG,
+    ...Object.keys(props.view.texts.extraTexts ?? {}).flatMap((id) =>
+      entryTracks('texts.extraTexts.' + id + '.entry')
+    ),
     ...overlayEntries,
     ...canvasFxEntries
   ]
@@ -181,6 +185,14 @@ export function KeyframePanel(props: KeyframePanelProps): React.JSX.Element {
   const framePropLabel = (path: string): string => {
     const c = allEntries.find((x) => x.path === path)
     if (!c) return path
+    if (path.startsWith('texts.') && path.includes('.entry.')) {
+      const [, kind, id] = path.split('.')
+      const name =
+        kind === 'extraTexts'
+          ? props.view.texts.extraTexts[id]?.text || t('textPanel.extraUntitled')
+          : t(`textPanel.${kind}`)
+      return name + ' · ' + t(c.labelKey)
+    }
     const dyn = c as KeyframeCatalogEntry & { dynamic?: boolean; idx?: number; id?: string }
     if (dyn.dynamic && dyn.id != null && dyn.path.startsWith('canvasFx.effects.')) {
       const fxKey = 'fx.effect.' + props.view.canvasFx.effects[dyn.id].type
@@ -292,6 +304,8 @@ export function KeyframePanel(props: KeyframePanelProps): React.JSX.Element {
     { id: 'image', labelKey: 'kf.groupImage', test: (p) => p.startsWith('mainImage.') },
     { id: 'bg', labelKey: 'kf.groupBg', test: (p) => p.startsWith('background.') },
     { id: 'viz', labelKey: 'kf.groupViz', test: (p) => p.startsWith('visualizer.') },
+    { id: 'lyrics', labelKey: 'fx.lyricTitle', test: (p) => p.startsWith('lyricZone.') },
+    { id: 'canvas', labelKey: 'fx.canvasTitle', test: (p) => p.startsWith('canvasFx.') },
     { id: 'beat', labelKey: 'kf.groupBeat', test: (p) => p.startsWith('beat.') },
     { id: 'overlay', labelKey: 'kf.groupOverlay', test: (p) => p.startsWith('overlayLayers.') }
   ]

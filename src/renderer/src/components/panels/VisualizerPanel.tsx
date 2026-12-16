@@ -1,3 +1,4 @@
+import { SPECTRUM_OPTIONS } from '@shared/keyframeCatalog'
 import { useState } from 'react'
 import type { VisualizerConfig } from '@shared/layout'
 import { useLocale } from '../../hooks/useLocale'
@@ -131,12 +132,11 @@ export function VisualizerPanel({
           value={config.style}
           onChange={(e) => onChange({ style: e.target.value as VisualizerConfig['style'] })}
         >
-          <option value="bars">{t('visualizer.styleBars')}</option>
-          <option value="radial">{t('visualizer.styleRadial')}</option>
-          <option value="wave">{t('visualizer.styleWave')}</option>
-          <option value="area">{t('visualizer.styleArea')}</option>
-          <option value="dots">{t('visualizer.styleDots')}</option>
-          <option value="flow">{t('visualizer.styleFlow')}</option>
+          {SPECTRUM_OPTIONS.map(({ value, labelKey }) => (
+            <option key={value} value={value}>
+              {t(labelKey)}
+            </option>
+          ))}
         </select>
       </label>
       <DeferredSlider
@@ -150,6 +150,7 @@ export function VisualizerPanel({
       {config.style === 'flow' && (
         <DeferredSlider
           label={(v) => t('visualizer.flowWave', { v: Math.round(v * 100) })}
+          previewPath="visualizer.flowWave"
           value={config.flowWave}
           min={0}
           max={1}
@@ -192,6 +193,7 @@ export function VisualizerPanel({
       </div>
       <DeferredSlider
         label={(v) => t('visualizer.barWidth', { v: Math.round(v * 100) })}
+        previewPath="visualizer.barWidthRatio"
         value={config.barWidthRatio}
         min={0.1}
         max={0.9}
@@ -200,6 +202,7 @@ export function VisualizerPanel({
       />
       <DeferredSlider
         label={(v) => t('visualizer.maxHeight', { v: Math.round(v * 100) })}
+        previewPath="visualizer.heightRatio"
         value={config.heightRatio}
         min={0.2}
         max={1}
@@ -211,6 +214,7 @@ export function VisualizerPanel({
       />
       <DeferredSlider
         label={(v) => t('visualizer.roundness', { v })}
+        previewPath="visualizer.roundness"
         value={config.roundness}
         min={0}
         max={24}

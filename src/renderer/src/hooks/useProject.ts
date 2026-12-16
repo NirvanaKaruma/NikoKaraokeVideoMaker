@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   type AudioEngineConfig,
+  type LyricZone,
   type BackgroundConfig,
   type BeatFxConfig,
   type CanvasFxConfig,
@@ -31,6 +32,12 @@ import { useProjectPersistence } from './useProjectPersistence'
 export type { ProjectController } from './projectTypes'
 export type { CanvasImageElement, ProjectAssets } from './projectAssets'
 export { COVER_EXTENSIONS, AUDIO_EXTENSIONS } from './useProjectAssets'
+
+// 明确单项编辑路径。把关键帧重置为与基准相同的值时，单靠基准差异无法定位该帧。
+function fieldPath(prefix: string, patch: object): string | undefined {
+  const keys = Object.keys(patch)
+  return keys.length === 1 ? prefix + '.' + keys[0] : undefined
+}
 
 /** 每个编辑器只创建一次工程状态。连续操作都从同步更新的引用读取。 */
 export function useProject(): ProjectController {
@@ -79,7 +86,9 @@ export function useProject(): ProjectController {
     editSegIdRef,
     setEditSegment
   )
+  const [previewSession, setPreviewSession] = useState(0)
   const resetEditing = useCallback(() => {
+    setPreviewSession((n) => n + 1)
     clearHistory()
     setEditSegment(null)
     kfCurTRef.current = null
@@ -89,7 +98,7 @@ export function useProject(): ProjectController {
    * 全局基线 → 直接应用；段视图 → 写时复制（base = seg.layout ?? 全局，首次改动自动物化「一改即拆」）。
    */
   const commit = useCallback(
-    (fn: (l: ProjectLayout) => ProjectLayout) => {
+    (fn: (l: ProjectLayout) => ProjectLayout, targetPath?: string | null) => {
       pushHistory()
       const base = layoutRef.current
       const segId = editSegIdRef.current
@@ -98,8 +107,12 @@ export function useProject(): ProjectController {
       const next = fn(viewBase)
       // ── PR 式 auto-keyframe：可关键帧路径变更 → 写播放头处帧（自动开=首次即建帧；关=需已有轨道） ──
       const curT = kfCurTRef.current
-      if (curT != null) {
-        const changedPath = firstChangedKeyframePath(viewBase, next, collectKeyframePaths(viewBase))
+      if (curT != null && targetPath !== null) {
+        const paths = collectKeyframePaths(viewBase)
+        const changedPath =
+          targetPath && paths.includes(targetPath)
+            ? targetPath
+            : firstChangedKeyframePath(viewBase, next, paths)
         if (changedPath != null && catalogEntry(changedPath)?.autoKf !== false) {
           const tracks = seg ? (seg.keyframes ?? []) : (base.timeline?.keyframes ?? [])
           const hasTrack = tracks.some((tr) => tr.path === changedPath && tr.frames.length > 0)
@@ -207,47 +220,92 @@ export function useProject(): ProjectController {
 
   const updateVisualizer = useCallback(
     (patch: Partial<VisualizerConfig>) => {
-      commit((l) => ({ ...l, visualizer: { ...l.visualizer, ...patch } }))
+      commit(
+        (l) => ({ ...l, visualizer: { ...l.visualizer, ...patch } }),
+        fieldPath('visualizer', patch)
+      )
     },
     [commit]
   )
 
   const updateBackgroundFx = useCallback(
     (patch: Partial<BackgroundConfig['fx']>) => {
-      commit((l) => ({
-        ...l,
-        background: { ...l.background, fx: { ...l.background.fx, ...patch } }
-      }))
+      commit(
+        (l) => ({
+          ...l,
+          background: { ...l.background, fx: { ...l.background.fx, ...patch } }
+        }),
+        fieldPath('background.fx', patch)
+      )
     },
     [commit]
   )
 
   const updateImageFx = useCallback(
     (patch: Partial<MainImageConfig['fx']>) => {
-      commit((l) => ({
-        ...l,
-        mainImage: { ...l.mainImage, fx: { ...l.mainImage.fx, ...patch } }
-      }))
+      commit(
+        (l) => ({
+          ...l,
+          mainImage: { ...l.mainImage, fx: { ...l.mainImage.fx, ...patch } }
+        }),
+        fieldPath('mainImage.fx', patch)
+      )
     },
     [commit]
   )
 
   const updateTextEntry = useCallback(
     (kind: 'songTitle' | 'artist', patch: Partial<TextLayerConfig['entry']>) => {
-      commit((l) => ({
-        ...l,
-        texts: {
-          ...l.texts,
-          [kind]: { ...l.texts[kind], entry: { ...l.texts[kind].entry, ...patch } }
-        }
-      }))
+      commit(
+        (l) => ({
+          ...l,
+          texts: {
+            ...l.texts,
+            [kind]: { ...l.texts[kind], entry: { ...l.texts[kind].entry, ...patch } }
+          }
+        }),
+        fieldPath('texts.' + kind + '.entry', patch)
+      )
+    },
+    [commit]
+  )
+
+  const updateLyricZone = useCallback(
+    (patch: Partial<LyricZone>) => {
+      commit(
+        (l) => ({ ...l, lyricZone: { ...l.lyricZone, ...patch } }),
+        fieldPath('lyricZone', patch) ?? null
+      )
     },
     [commit]
   )
 
   const updateCanvasFx = useCallback(
-    (patch: Partial<CanvasFxConfig>) => {
-      commit((l) => ({ ...l, canvasFx: { ...l.canvasFx, ...patch } }))
+    (patch: Partial<CanvasFxConfig>, strengthId?: string | null) => {
+      // 增删整项时保留其他特效的基准，避免将面板当前帧的值写回全局。
+      if (strengthId === null && patch.effects) {
+        const entries = Object.entries(patch.effects)
+        commit(
+          (l) => ({
+            ...l,
+            canvasFx: {
+              effects: Object.fromEntries(
+                entries.map(([id, item]) => [id, l.canvasFx.effects[id] ?? item])
+              )
+            }
+          }),
+          null
+        )
+      } else if (strengthId) {
+        const item = patch.effects?.[strengthId]
+        if (!item) return
+        commit(
+          (l) => ({ ...l, canvasFx: { effects: { ...l.canvasFx.effects, [strengthId]: item } } }),
+          'canvasFx.effects.' + strengthId + '.strength'
+        )
+      } else {
+        commit((l) => ({ ...l, canvasFx: { ...l.canvasFx, ...patch } }))
+      }
     },
     [commit]
   )
@@ -261,7 +319,7 @@ export function useProject(): ProjectController {
 
   const updateBeatFx = useCallback(
     (patch: Partial<BeatFxConfig>) => {
-      commit((l) => ({ ...l, beat: { ...l.beat, ...patch } }))
+      commit((l) => ({ ...l, beat: { ...l.beat, ...patch } }), fieldPath('beat', patch))
     },
     [commit]
   )
@@ -302,6 +360,7 @@ export function useProject(): ProjectController {
   } = store
   return {
     layout,
+    previewSession,
     /** 当前编辑视图（1.0.0 T4：段视图或全局基线） */
     view,
     /** 当前编辑目标（null=全局） */
@@ -321,6 +380,7 @@ export function useProject(): ProjectController {
     updateImageFx,
     updateTextEntry,
     updateCanvasFx,
+    updateLyricZone,
     updateIntroOutro,
     updateBeatFx,
     updateAudioEngine,

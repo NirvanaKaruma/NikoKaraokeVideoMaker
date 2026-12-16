@@ -31,8 +31,9 @@ describe('keyframeCatalog', () => {
     expect(typeof currentValueAt(DEFAULT_LAYOUT, 'mainImage.rect.x')).toBe('number')
   })
 
-  it('清单为 v1 完整清单（首版 24 条，后续版本向此扩展）', () => {
-    expect(KEYFRAME_CATALOG.length).toBe(30)
+  it('v1.3 完整清单，含封面、入场、频谱及歌词安全区', () => {
+    expect(KEYFRAME_CATALOG.length).toBe(44)
+    expect(new Set(KEYFRAME_CATALOG.map((c) => c.path)).size).toBe(44)
   })
 
   it('节拍源条目：bpm/周期为可空数值（null = 关闭，诊断跳过类型检查）', () => {
@@ -45,13 +46,13 @@ describe('keyframeCatalog', () => {
     expect(catalogEntry('visualizer.beatIntervalSec')?.autoKf).toBe(false)
   })
 
-  it('音乐响应条目：脉冲/爆发/密度为数值、预设为选项类（4 个预设选项）', () => {
+  it('音乐响应条目：脉冲/爆发/密度为数值、预设为选项类（8 个预设选项）', () => {
     expect(catalogEntry('beat.pulse')?.kind).toBe('number')
     expect(catalogEntry('beat.burst')?.kind).toBe('number')
     expect(catalogEntry('beat.particleDensity')?.kind).toBe('number')
     const preset = catalogEntry('beat.particlePreset')
     expect(preset?.kind).toBe('choice')
-    expect(preset?.options).toHaveLength(4)
+    expect(preset?.options).toHaveLength(8)
     expect(typeof currentValueAt(DEFAULT_LAYOUT, 'beat.particlePreset')).toBe('string')
   })
 })
