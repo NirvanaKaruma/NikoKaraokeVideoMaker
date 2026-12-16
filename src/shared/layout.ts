@@ -374,6 +374,8 @@ export interface BeatFxConfig {
 
 /** 片头/片尾（0.5.0，默认全关） */
 export interface IntroOutroConfig {
+  /** 标题卡独立显示，黑场覆盖所有动效。已配置片头片尾的旧工程保留原叠加顺序。 */
+  finalComposite?: boolean
   /** 片头黑场淡入时长秒（0=关） */
   introFade: number
   /** 片头标题卡展示秒（0=关；淡入后叠加，复用歌名/作者样式居中） */
@@ -571,7 +573,7 @@ export const DEFAULT_LAYOUT: ProjectLayout = {
   },
   canvasFx: defaultCanvasFxConfig(),
   lyricZone: { ...DEFAULT_LYRIC_ZONE },
-  introOutro: { introFade: 0, introTitleCard: 0, outroFade: 0 },
+  introOutro: { introFade: 0, introTitleCard: 0, outroFade: 0, finalComposite: true },
   beat: { pulse: 0, burst: 0, particlePreset: 'snow', particleDensity: 0 },
   audio: { leadMs: 0, fadeInSec: 0, fadeOutSec: 0 },
   overlayLayers: [],

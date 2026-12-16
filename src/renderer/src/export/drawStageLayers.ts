@@ -1,7 +1,7 @@
 import type Konva from 'konva'
 import { PhaseTimer } from './phaseTimer'
 
-export type ExportPass = 'static' | 'visualizer' | 'full'
+export type ExportPass = 'static' | 'visualizer' | 'full' | 'scene' | 'finish'
 
 // 自测之外不采集逐层耗时，避免长视频让计时数组常驻窗口。
 const profileLayers =
@@ -19,6 +19,8 @@ export function drawStageLayers(
     // 静态路径不含片头片尾动画，顶部 fx 层完全透明。
     if (pass === 'static' && (name === 'visualizer' || name === 'fx')) continue
     if (pass === 'visualizer' && name !== 'visualizer') continue
+    if (pass === 'scene' && name === 'fx') continue
+    if (pass === 'finish' && name !== 'fx') continue
     if (name === 'fx' && layer.getChildren().every((node) => node.opacity() === 0)) continue
     const start = profileLayers ? performance.now() : 0
     layer.drawScene()

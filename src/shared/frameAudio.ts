@@ -34,6 +34,16 @@ export function hasFrameOverlay(scene: SceneLayout): boolean {
   return hasEffects(scene) || (scene.lyricZone?.enabled && scene.lyricZone.dim > 0)
 }
 
+/** 同一帧只有在后期层生效时才需要把 fx 层拆出来最后合成。 */
+export function finishAfterEffects(scene: SceneLayout): boolean {
+  const { finalComposite, introFade, introTitleCard, outroFade } = scene.introOutro
+  return (
+    !!finalComposite &&
+    (introFade > 0 || introTitleCard > 0 || outroFade > 0) &&
+    hasFrameOverlay(scene)
+  )
+}
+
 export function drawFrameOverlay(
   ctx: CanvasRenderingContext2D,
   scene: SceneLayout,

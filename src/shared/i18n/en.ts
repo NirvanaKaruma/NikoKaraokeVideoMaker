@@ -665,6 +665,7 @@ export const en = {
     introOutro: {
       introFade: 'Intro fade from black: {v}s',
       introTitleCard: 'Title card: {v}s',
+      finalComposite: 'Show a separate title card and fade all effects',
       outroFade: 'Outro fade out: {v}s',
       note: 'Intro/outro are timeline-based; preview and export stay consistent.'
     },
@@ -676,6 +677,7 @@ export const en = {
     lyricHelp:
       'Guides and overlap warnings are preview only. Dimming and effect reduction apply to the export.',
     lyricLines: 'Lyric lines',
+    lyricRuby: 'Two lines with ruby text (36% height)',
     lyricGuide: 'Show guides and overlap warnings',
     lyricHeight: 'Area height',
     lyricDim: 'Darken area',

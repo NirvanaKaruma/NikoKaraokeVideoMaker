@@ -388,8 +388,12 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
               <label className="field">
                 <span>{t('fx.lyricLines')}</span>
                 <select
-                  value={zone.lines}
+                  value={zone.lines === 2 && zone.height === 0.36 ? 'ruby' : zone.lines}
                   onChange={(e) => {
+                    if (e.target.value === 'ruby') {
+                      setZone({ lines: 2, height: 0.36 })
+                      return
+                    }
                     const lines = Number(e.target.value) as LyricZone['lines']
                     setZone({ lines, height: lines === 1 ? 0.14 : lines === 2 ? 0.24 : 0.36 })
                   }}
@@ -399,6 +403,7 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
                       {n}
                     </option>
                   ))}
+                  <option value="ruby">{t('fx.lyricRuby')}</option>
                 </select>
               </label>
               <label className="lyric-toggle">
@@ -551,6 +556,14 @@ export function FxPanel(props: FxPanelProps): React.JSX.Element {
             step={0.1}
             onCommit={(v) => props.onIntroOutroChange({ outroFade: v })}
           />
+          <label className="lyric-toggle">
+            <input
+              type="checkbox"
+              checked={!!introOutro.finalComposite}
+              onChange={(e) => props.onIntroOutroChange({ finalComposite: e.target.checked })}
+            />
+            {t('fx.introOutro.finalComposite')}
+          </label>
           <p className="panel-note">{t('fx.introOutro.note')}</p>
 
           <h2>{t('fx.audioTitle')}</h2>

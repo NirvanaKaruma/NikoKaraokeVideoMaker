@@ -642,6 +642,7 @@ export const zhCn = {
     introOutro: {
       introFade: '片头黑场淡入：{v}s',
       introTitleCard: '标题卡展示：{v}s',
+      finalComposite: '独立显示标题卡，淡入淡出覆盖全部动效',
       outroFade: '片尾淡出：{v}s',
       note: '片头/片尾按时间轴计算，预览与导出一致。'
     },
@@ -652,6 +653,7 @@ export const zhCn = {
     lyricTitle: '歌词安全区',
     lyricHelp: '辅助线和图层重叠提醒仅供预览。压暗与衰减会写入成片。',
     lyricLines: '歌词行数',
+    lyricRuby: '双行带注音（高度 36%）',
     lyricGuide: '显示参考线与重叠提醒',
     lyricHeight: '区域高度',
     lyricDim: '底部压暗',

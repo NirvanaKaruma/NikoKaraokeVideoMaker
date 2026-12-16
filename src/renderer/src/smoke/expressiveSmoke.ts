@@ -134,6 +134,24 @@ export async function checkExpressiveFx(
     )
   findSub('fx.subCanvas')?.click()
   await nextDraw()
+  p.updateLyricZone({ enabled: true, lines: 1, height: 0.14, dim: 0.45, attenuation: 0.7 })
+  await nextDraw()
+  const preset = Array.from(
+    document.querySelectorAll<HTMLSelectElement>('.side-panel select')
+  ).find((item) => item.querySelector('option[value="ruby"]'))
+  if (preset) {
+    preset.value = 'ruby'
+    preset.dispatchEvent(new Event('change', { bubbles: true }))
+    await nextDraw()
+  }
+  const zone = project.current.layout.lyricZone
+  record(
+    '双行带注音预设',
+    zone.lines === 2 && zone.height === 0.36 && zone.dim === 0.45 && zone.attenuation === 0.7,
+    JSON.stringify(zone)
+  )
+  p.updateLyricZone(initial.lyricZone)
+  await nextDraw()
   const row = document.querySelector<HTMLElement>('.fx-item-row')
   const slider = row?.querySelector<HTMLInputElement>('input[type=range]')
   const overlay = document.querySelector<HTMLCanvasElement>('canvas.fx-overlay')!.getContext('2d')!
@@ -157,5 +175,32 @@ export async function checkExpressiveFx(
       [live, committed, bypass, restored, reset].join('/')
     )
   } else record('动效滑块', false, '未找到动效面板')
+  p.updateBeatFx({ particlePreset: 'spark', particleDensity: 1 })
+  p.updateIntroOutro({ introFade: 0.3, introTitleCard: 0.9, outroFade: 0.5, finalComposite: true })
+  await nextDraw()
+  await seek(0.1)
+  const solid = (): boolean => stage.findOne('.fx-title-background')?.opacity() === 1
+  const opening = solid()
+  await seek(0.75)
+  const card = solid()
+  await seek(1.3)
+  const gone = stage.findOne('.fx-title-background')?.opacity() === 0
+  record(
+    '黑场直接淡入独立标题卡，再露出主画面',
+    opening && card && gone,
+    [opening, card, gone].join('/')
+  )
+  await seek(playback.current.duration)
+  const black = await waitForSmokeState(
+    () => stage.findOne('.fx-black')?.opacity() === 1 && alpha() === 255
+  )
+  const pixels = overlay.getImageData(0, 0, overlay.canvas.width, overlay.canvas.height).data
+  let peak = 0
+  for (let i = 0; i < pixels.length; i += 4)
+    peak = Math.max(peak, pixels[i], pixels[i + 1], pixels[i + 2])
+  record('全黑片尾盖住火花', black && peak === 0, '峰值 ' + peak)
+  p.updateBeatFx(initial.beat)
+  p.updateIntroOutro(initial.introOutro)
+  await nextDraw()
   return checks
 }

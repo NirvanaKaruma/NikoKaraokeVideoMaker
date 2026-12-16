@@ -1,10 +1,11 @@
 import { stringToArray } from 'konva/lib/shapes/Text'
 import type Konva from 'konva'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Group, Rect, Text as KonvaText, Transformer } from 'react-konva'
 import type { KonvaEventObject } from 'konva/lib/Node'
 import {
   type NormRect,
+  LOGICAL_HEIGHT,
   type TextLayerConfig,
   normToPixel,
   pixelToNorm,
@@ -103,6 +104,25 @@ export function TextNode({
   const trRef = useRef<Konva.Transformer>(null)
   const px = normToPixel(cfg.rect, canvas)
   const { style } = cfg
+  // 4K 使用与预览相同的排版坐标，交由画布按原生分辨率光栅化字形。
+  const textScale = Math.max(1, canvas.height / LOGICAL_HEIGHT)
+  useLayoutEffect(() => {
+    const text = textRef.current
+    if (!text || textScale === 1) return
+    // Konva 使用 M 的字体度量居中首行。让首行基线落在预览对应的整数像素上，
+    // 避免同一基线分别在 1080p 和 4K 取整后相差一个输出像素。
+    const metrics = text.measureSize('M')
+    const baseline =
+      px.y / textScale +
+      (metrics.fontBoundingBoxAscent -
+        metrics.fontBoundingBoxDescent +
+        text.fontSize() * text.lineHeight()) /
+        2
+    text.offsetY(baseline - Math.round(baseline))
+    return () => {
+      text.offsetY(0)
+    }
+  }, [textScale, px.y, style.fontFamily, style.fontSize, style.bold])
 
   useEffect(() => {
     const tr = trRef.current
@@ -145,7 +165,7 @@ export function TextNode({
       switch (en.type) {
         case 'blurIn': {
           te.opacity(e)
-          const radius = (1 - p) ** 2 * te.fontSize() * 0.24
+          const radius = (1 - p) ** 2 * te.fontSize() * textScale * 0.24
           te.sceneFunc((context) => {
             context.save()
             context._context.filter = 'blur(' + radius + 'px)'
@@ -166,8 +186,8 @@ export function TextNode({
           break
         }
         case 'shine': {
-          const width = px.w * 0.36
-          const x = (px.w + width + px.h * 0.24) * p - width
+          const width = (px.w / textScale) * 0.36
+          const x = ((px.w + px.h * 0.24) / textScale + width) * p - width
           te.fillLinearGradientStartPoint({ x, y: 0 })
           te.fillLinearGradientEndPoint({ x: x + width, y: -width * 0.24 })
           te.fillLinearGradientColorStops([
@@ -208,7 +228,7 @@ export function TextNode({
     return () => {
       textFxSlotRef.current = null
     }
-  }, [textFxSlotRef, cfg.entry, cfg.text, style.color, px.w, px.h])
+  }, [textFxSlotRef, cfg.entry, cfg.text, style.color, px.w, px.h, textScale])
 
   const commit = (node: Konva.Group): void => {
     onRectChange(
@@ -251,7 +271,7 @@ export function TextNode({
           node.scale({ x: 1, y: 1 })
           node.width(newW)
           node.height(newH)
-          if (Math.abs(tNode.width() - newW) > 0.5) tNode.width(newW)
+          if (Math.abs(tNode.width() * textScale - newW) > 0.5) tNode.width(newW / textScale)
         }}
         onTransformEnd={(e: KonvaEventObject<Event>) => commit(e.target as Konva.Group)}
         dragBoundFunc={(pos) => {
@@ -276,18 +296,20 @@ export function TextNode({
           ref={textRef}
           x={0}
           y={0}
-          width={px.w}
+          width={px.w / textScale}
+          scaleX={textScale}
+          scaleY={textScale}
           text={cfg.text}
           wrap="word"
           fontFamily={textFontStack(style.fontFamily)}
-          fontSize={relToPixel(style.fontSize, canvas)}
+          fontSize={relToPixel(style.fontSize, canvas) / textScale}
           fontStyle={style.bold ? 'bold' : 'normal'}
           fill={style.color}
           stroke={style.strokeColor}
-          strokeWidth={relToPixel(style.strokeWidth, canvas)}
+          strokeWidth={relToPixel(style.strokeWidth, canvas) / textScale}
           shadowEnabled={style.glowEnabled}
           shadowColor={style.glowColor}
-          shadowBlur={relToPixel(style.glowBlur, canvas)}
+          shadowBlur={relToPixel(style.glowBlur, canvas) / textScale}
           shadowOpacity={1}
           align={style.align}
           listening={false}

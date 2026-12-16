@@ -674,6 +674,7 @@ export const jp = {
     introOutro: {
       introFade: 'イントロ黒フェード：{v}s',
       introTitleCard: 'タイトルカード：{v}s',
+      finalComposite: 'タイトルカードを単独で表示し、全エフェクトをフェード',
       outroFade: 'アウトロフェード：{v}s',
       note: 'イントロ/アウトロはタイムライン基準で、プレビューと書き出しが一致します。'
     },
@@ -685,6 +686,7 @@ export const jp = {
     lyricHelp:
       'ガイドと重なりの警告はプレビュー専用です。暗さとエフェクト軽減は出力にも反映されます。',
     lyricLines: '歌詞の行数',
+    lyricRuby: 'ルビ付き2行（高さ36%）',
     lyricGuide: 'ガイドと重なりの警告を表示',
     lyricHeight: '領域の高さ',
     lyricDim: '領域を暗くする',

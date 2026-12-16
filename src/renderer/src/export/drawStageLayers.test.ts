@@ -54,3 +54,16 @@ it('动态合成保留用户图层顺序，跳过隐藏图层和完全透明的�
     'fx'
   ])
 })
+
+it('独立片头片尾只在后期完成后绘制一次，保留场景内部的图层顺序', () => {
+  const drawImage = vi.fn()
+  const ctx = { drawImage } as unknown as CanvasRenderingContext2D
+  const layers = [fakeLayer('visualizer'), fakeLayer('songTitle'), fakeLayer('fx')]
+  drawStageLayers(ctx, layers, 'scene')
+  expect(drawImage.mock.calls.map(([c]) => c.name)).toEqual(['visualizer', 'songTitle'])
+  drawStageLayers(ctx, layers, 'finish')
+  expect(drawImage.mock.calls.map(([c]) => c.name)).toEqual(['visualizer', 'songTitle', 'fx'])
+  for (const l of layers) expect(l.drawScene).toHaveBeenCalledTimes(1)
+  drawStageLayers(ctx, [fakeLayer('fx', true, 0)], 'finish')
+  expect(drawImage).toHaveBeenCalledTimes(3)
+})

@@ -191,7 +191,17 @@ export function restoreLayout(incoming: ProjectLayout): ProjectLayout {
       beat: { ...base.beat, ...l.beat },
       lyricZone: restoreLyricZone(l.lyricZone),
       canvasFx: migrateCanvasFx(l.canvasFx ?? base.canvasFx),
-      introOutro: { ...base.introOutro, ...l.introOutro },
+      introOutro: {
+        ...base.introOutro,
+        ...l.introOutro,
+        finalComposite:
+          l.introOutro?.finalComposite ??
+          !(
+            l.introOutro?.introFade > 0 ||
+            l.introOutro?.introTitleCard > 0 ||
+            l.introOutro?.outroFade > 0
+          )
+      },
       audio: { ...base.audio, ...l.audio },
       editor: { ...base.editor, ...l.editor },
       overlayLayers: l.overlayLayers ?? []

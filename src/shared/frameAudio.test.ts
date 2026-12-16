@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { drawCanvasFx } from './canvasfx'
-import { drawFrameOverlay, frameBars, hasFrameOverlay } from './frameAudio'
+import { finishAfterEffects, drawFrameOverlay, frameBars, hasFrameOverlay } from './frameAudio'
 import { DEFAULT_LAYOUT, sceneOf } from './layout'
 import { particlesAt } from './particles'
 import { createSpectrumAnalyzer } from './spectrum'
@@ -36,6 +36,22 @@ describe('预览与导出的逐帧音频驱动', () => {
     expect(narrow).toHaveLength(80)
     expect(narrow.indexOf(Math.max(...narrow))).toBeGreaterThan(wide.indexOf(Math.max(...wide)))
     expect(analyzer.freqMax).toBe(3000)
+  })
+
+  it('只有新合成模式同时启用片头片尾与后期时需要拆层', () => {
+    const l = structuredClone(DEFAULT_LAYOUT)
+    l.introOutro.outroFade = 1.25
+    expect(finishAfterEffects(l)).toBe(false)
+    l.beat.particleDensity = 0.3
+    expect(finishAfterEffects(l)).toBe(true)
+    l.introOutro.finalComposite = false
+    expect(finishAfterEffects(l)).toBe(false)
+    l.introOutro = { ...DEFAULT_LAYOUT.introOutro }
+    expect(finishAfterEffects(l)).toBe(false)
+    l.beat.particleDensity = 0
+    l.introOutro.introTitleCard = 1.75
+    l.canvasFx.effects.bloom = { type: 'bloom', strength: 0.2 }
+    expect(finishAfterEffects(l)).toBe(true)
   })
 
   it('前导不叠加粒子和后期，关闭特效后不再绘制', () => {

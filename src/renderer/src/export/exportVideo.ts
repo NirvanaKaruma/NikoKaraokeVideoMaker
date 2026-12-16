@@ -11,7 +11,7 @@ import { beatTimeAt, hasTimeline, resolveLayoutAt } from '@shared/timeline'
 import { resolvedSnapshotKey } from '@shared/tlDiff'
 import type { SpectrumAnalyzer } from '@shared/spectrum'
 import type { SmoothFxState } from '@shared/fx'
-import { frameBars, drawFrameOverlay } from '@shared/frameAudio'
+import { frameBars, drawFrameOverlay, finishAfterEffects } from '@shared/frameAudio'
 import type { ExportStageHandle } from '../components/ExportStageHost'
 import { t } from '@shared/i18n'
 import { createEncoderQueue, pickEncoderConfig, type EncoderChoice } from './encoder'
@@ -210,10 +210,12 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
       const tDraw0 = performance.now()
       ctx.clearRect(0, 0, resolution.width, resolution.height)
       if (staticCanvas) ctx.drawImage(staticCanvas, 0, 0)
-      stage.draw(ctx, dynamic ? 'full' : 'visualizer')
+      const finishLast = dynamic && finishAfterEffects(resolved)
+      stage.draw(ctx, finishLast ? 'scene' : dynamic ? 'full' : 'visualizer')
       drawStageMs.record(performance.now() - tDraw0)
       const tFx0 = performance.now()
       drawFrameOverlay(ctx, resolved, analyzer, audioT, beatsAt)
+      if (finishLast) stage.draw(ctx, 'finish')
       drawFxMs.record(performance.now() - tFx0)
       drawMs.record(performance.now() - tDraw0)
       // 1.0.0 T7b 背压①：编码器排队 ≤2（4K RGBA≈30MB/帧，防原始帧队列 OOM）

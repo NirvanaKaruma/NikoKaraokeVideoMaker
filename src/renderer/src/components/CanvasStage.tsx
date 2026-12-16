@@ -3,7 +3,7 @@ import { Layer, Rect, Stage } from 'react-konva'
 import type Konva from 'konva'
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH, NormRect, ProjectLayout } from '@shared/layout'
 import type { SpectrumAnalyzer } from '@shared/spectrum'
-import { drawFrameOverlay, hasFrameOverlay } from '@shared/frameAudio'
+import { drawFrameOverlay, hasFrameOverlay, finishAfterEffects } from '@shared/frameAudio'
 import { SceneLayers, SelectableId } from './SceneLayers'
 import type { CanvasImageElement } from '../hooks/useProject'
 
@@ -45,6 +45,7 @@ function CanvasFxOverlay({
       return
     }
     // 灰调、胶片颗粒和漏光需要真实底色。直接在透明画布上混合会使灰调变成一整块灰色。
+    const finishLast = finishAfterEffects(layout)
     const needsScene =
       (layout.lyricZone?.enabled && layout.lyricZone.attenuation > 0) ||
       Object.values(layout.canvasFx.effects).some(
@@ -54,7 +55,13 @@ function CanvasFxOverlay({
             fx.type
           )
       )
-    const layers = needsScene ? [...(stageRef.current?.getLayers() ?? [])] : []
+    const layers = needsScene || finishLast ? [...(stageRef.current?.getLayers() ?? [])] : []
+    const finish = finishLast ? layers.find((layer) => layer.name() === 'fx') : undefined
+    const copy = (layer: Konva.Layer): void => {
+      if (!layer.isVisible()) return
+      const source = layer.getNativeCanvasElement()
+      if (source.width && source.height) ctx.drawImage(source, 0, 0, canvas.width, canvas.height)
+    }
     let lastT = NaN
     const invalidate = (): void => {
       lastT = NaN
@@ -68,13 +75,13 @@ function CanvasFxOverlay({
       lastT = audioT
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       if (audioT < 0) return
-      // 复用 Konva 刚画好的图层，暂停时也能响应拖动、素材加载、选中等不改变时间的操作。
-      for (const layer of layers) {
-        if (!layer.isVisible()) continue
-        const source = layer.getNativeCanvasElement()
-        if (source.width && source.height) ctx.drawImage(source, 0, 0, canvas.width, canvas.height)
+      // 透明的后期画布下方已含舞台。片头或片尾可见时，从不含 fx 的底图重新合成一次。
+      const active = finish?.isVisible() && finish.getChildren().some((node) => node.opacity() > 0)
+      if (needsScene || active) {
+        for (const layer of layers) if (layer !== finish) copy(layer)
       }
       drawFrameOverlay(ctx, layout, analyzer, audioT, beatsAt)
+      if (active && finish) copy(finish)
     }
     draw()
     return () => {
