@@ -1,3 +1,5 @@
+import { lastFrameTime } from './frameTime'
+
 /**
  * fx 时间函数库（核心约束 A 的动效侧）：
  * 预览（rAF currentTime）与导出（逐帧 tSec）调用同一批纯函数，保证所见即所得。
@@ -218,7 +220,8 @@ export function introOutroAlpha(
   t: number,
   durationSec: number,
   cfg: IntroOutroParam,
-  leadSec = 0
+  leadSec = 0,
+  fps?: number
 ): IntroOutroAlpha {
   const lead = Math.max(0, leadSec)
   const dur = Math.max(0, durationSec)
@@ -235,8 +238,15 @@ export function introOutroAlpha(
           entryProgress(at, introFade, tcFade),
           1 - entryProgress(at, introFade + tcLen - tcFade, tcFade)
         )
-  // 片尾淡出位于音频结尾：start = dur - outroFade（总轴 = lead + dur - outroFade → 与无 lead 对齐）
-  const outro = cfg.outroFade > 0 ? entryProgress(at, dur - cfg.outroFade, cfg.outroFade) : 0
+  // 结束时刻不在采样序列内。保留淡出起点，让最后一个可输出帧达到全黑。
+  const end = fps && fps > 0 ? lastFrameTime(dur, lead, fps) - lead : dur
+  const start = Math.max(0, dur - cfg.outroFade)
+  const outro =
+    cfg.outroFade <= 0 || dur <= 0 || inLead
+      ? 0
+      : at >= end - 1e-7
+        ? 1
+        : entryProgress(at, start, end - start)
   return { intro, titleCard, outro, lead: inLead ? 1 : 0 }
 }
 

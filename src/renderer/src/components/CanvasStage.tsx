@@ -107,6 +107,7 @@ function CanvasFxOverlay({
 }
 
 export interface CanvasStageProps {
+  sampleLyrics?: string[]
   layout: ProjectLayout
   coverElement: CanvasImageElement | null
   bgElement: CanvasImageElement | null
@@ -208,7 +209,25 @@ export function CanvasStage(props: CanvasStageProps): React.JSX.Element {
           }}
         >
           {Array.from({ length: layout.lyricZone.lines }, (_, i) => (
-            <div key={i} />
+            <div
+              key={i}
+              style={{ fontSize: Math.min(70, layout.lyricZone.height * 1080 * 0.2) * scale }}
+            >
+              {props.sampleLyrics?.[i] && (
+                <span
+                  className="theme-lyric"
+                  style={{ color: layout.theme?.id === 'snow' ? '#193559' : 'white' }}
+                >
+                  {i === 0 ? (
+                    <ruby>
+                      星<rt>ほし</rt>の向<rt>む</rt>こうまで
+                    </ruby>
+                  ) : (
+                    props.sampleLyrics[i]
+                  )}
+                </span>
+              )}
+            </div>
           ))}
         </div>
       )}

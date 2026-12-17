@@ -4,6 +4,7 @@ import { useLocale } from '../../hooks/useLocale'
 import { DeferredSlider } from '../DeferredSlider'
 
 interface BackgroundPanelProps {
+  hasTheme?: boolean
   background: BackgroundConfig
   bgUrl: string | null
   bgFile: File | null
@@ -44,6 +45,7 @@ export function BackgroundPanel(props: BackgroundPanelProps): React.JSX.Element 
             onChange({ imageSource: e.target.value as BackgroundConfig['imageSource'] })
           }
         >
+          {props.hasTheme && <option value="theme">{t('background.sourceTheme')}</option>}
           <option value="cover">{t('background.sourceCover')}</option>
           <option value="custom">{t('background.sourceCustom')}</option>
         </select>

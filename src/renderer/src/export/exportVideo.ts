@@ -1,3 +1,4 @@
+import { outputFrameCount } from '@shared/frameTime'
 import { ArrayBufferTarget, Muxer, StreamTarget } from 'mp4-muxer'
 import { openDiskStream, STREAM_CHUNK_BYTES, type DiskStreamSink } from './streamMuxer'
 import {
@@ -82,7 +83,7 @@ export async function encodeVideo(opts: EncodeVideoOptions): Promise<ExportVideo
   // 0.7.0 前导留白：视频帧数 = 音频时长 + lead；lead 段画面=黑场/标题卡（introOutro 时间函数），
   // 频谱/踩点等音频驱动量按 audioT = t − lead 采样（lead 内全静音柱）。
   const leadSec = layout.audio.leadMs > 0 ? layout.audio.leadMs / 1000 : 0
-  const totalFrames = Math.max(1, Math.round((durationMs / 1000 + leadSec) * fps))
+  const totalFrames = outputFrameCount(durationMs / 1000, leadSec, fps)
 
   const picked = await pickEncoderConfig(
     resolution.width,

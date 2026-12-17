@@ -454,10 +454,19 @@ function globalResolve(layout: ProjectLayout, doc: TimelineDocument, tSec: numbe
 /** 解析 tSec 的完整布局（公开入口）：快路径（无段属性过渡）→ 原零拷贝语义 */
 export function resolveLayoutAt(layout: ProjectLayout, tSec: number): ProjectLayout {
   const doc = layout.timeline ?? { segments: [] }
-  if (!doc.segments.some((s) => s.transitionIn || s.transitionOut)) {
-    return resolveCore(layout, doc, tSec)
+  const resolved = doc.segments.some((s) => s.transitionIn || s.transitionOut)
+    ? resolveTransitioned(layout, doc, tSec)
+    : resolveCore(layout, doc, tSec)
+  // 柱数可能来自关键帧或片段插值。预览、FFT 和导出缓冲区必须使用同一个整数。
+  const v = resolved.visualizer
+  const count = Math.max(1, Math.round(v.barCount))
+  if (count === v.barCount && resolved.export === layout.export) return resolved
+  // 片段冻结时保存的帧率不能参与过渡，也不能覆盖工程后续的导出设置。
+  return {
+    ...resolved,
+    export: layout.export,
+    visualizer: count === v.barCount ? v : { ...v, barCount: count }
   }
-  return resolveTransitioned(layout, doc, tSec)
 }
 
 /** 常规解析（无过渡窗口命中）：生效段或全局 */
@@ -556,7 +565,22 @@ export function beatTimeAt(layout: ProjectLayout, tSec: number): number {
 export function lerpLayouts(a: ProjectLayout, b: ProjectLayout, p: number): ProjectLayout {
   if (p <= 0) return a
   if (p >= 1) return b
-  return { ...(blendValue(sceneOf(a), sceneOf(b), p) as SceneLayout), timeline: b.timeline }
+  const scene = blendValue(sceneOf(a), sceneOf(b), p) as SceneLayout
+  const active = p < 0.5 ? a : b
+  if (a.theme || b.theme) scene.theme = active.theme
+  // 不同主题的封面与文字可能互换左右或上下位置。与背景一起切换版式，
+  // 避免插值时相互穿过。保留节拍、动效、附加层及同主题位置的连续过渡。
+  if (a.theme?.id !== b.theme?.id) {
+    scene.mainImage.rect = active.mainImage.rect
+    scene.mainImage.fillMode = active.mainImage.fillMode
+    for (const id of ['songTitle', 'artist'] as const) {
+      scene.texts[id].rect = active.texts[id].rect
+      scene.texts[id].style = active.texts[id].style
+    }
+    scene.visualizer.rect = active.visualizer.rect
+    scene.visualizer.colors = active.visualizer.colors
+  }
+  return { ...scene, timeline: b.timeline }
 }
 
 function blendValue(a: unknown, b: unknown, p: number): unknown {

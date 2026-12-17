@@ -43,6 +43,7 @@ function starPoints(R: number, r: number, n = 5): number[] {
  * 命令式动效槽（呼吸/微旋转/发光脉冲/手动节拍 kick——音频轴 audioT 驱动，默认全关）。
  * MainImageLayer 与附加层共用同一实现（核心约束 A：预览/导出同源渲染）。 */
 function SharedImageFxLayer({
+  floatSpeed = 0,
   imageElement,
   px,
   canvas,
@@ -56,6 +57,7 @@ function SharedImageFxLayer({
   entry,
   layerFxSlotRef
 }: {
+  floatSpeed?: number
   imageElement: CanvasImageElement | null
   /** 归一化矩形换算后的像素矩形（外层 Group 坐标系；内容以 rect 中心锚定） */
   px: PixelRect
@@ -177,7 +179,11 @@ function SharedImageFxLayer({
           : 0
       const kick = env * beatPulse * 0.04
       fg.scale({ x: breatheS + kick, y: breatheS + kick })
-      fg.rotation(rotDeg + (fx.spin ?? 0) * 6 * tt)
+      fg.rotation(
+        rotDeg + (fx.spin ?? 0) * 6 * tt + (floatSpeed ? Math.sin(tt * floatSpeed * 0.5) * 1.25 : 0)
+      )
+      if (!entry)
+        fg.y(px.h / 2 + (floatSpeed ? Math.sin(tt * floatSpeed * 0.77) * px.h * 0.024 : 0))
       if (trimRef.current) {
         const beat = beatPeriodSec ? (beatsAt ? beatsAt(tb) : tb / beatPeriodSec) : tt / 1.35
         trimRef.current.setAttrs({ clock: tt, beat })
@@ -230,6 +236,7 @@ function SharedImageFxLayer({
     }
   }, [
     layerFxSlotRef,
+    floatSpeed,
     imageElement,
     px.w,
     px.h,
@@ -281,6 +288,8 @@ function SharedImageFxLayer({
  * 外层可拖拽 Group（拖动/等比缩放/边界 clamp）+ Transformer 选中 + 无图占位提示 +
  * SharedImageFxLayer 内容。 */
 export function SharedImageLayer({
+  chamfer,
+  floatSpeed,
   imageElement,
   rect,
   fillMode,
@@ -300,6 +309,8 @@ export function SharedImageLayer({
   layerFxSlotRef,
   placeholderLabelKey
 }: {
+  chamfer?: boolean
+  floatSpeed?: number
   imageElement: CanvasImageElement | null
   rect: NormRect
   fillMode: MainImageConfig['fillMode']
@@ -389,6 +400,20 @@ export function SharedImageLayer({
           if (!node) return pos
           return clampPos(pos, node.width() * node.scaleX(), node.height() * node.scaleY(), canvas)
         }}
+        clipFunc={
+          chamfer
+            ? (c) => {
+                const d = Math.min(px.w, px.h) * 0.088
+                c.moveTo(d, 0)
+                c.lineTo(px.w, 0)
+                c.lineTo(px.w, px.h - d)
+                c.lineTo(px.w - d, px.h)
+                c.lineTo(0, px.h)
+                c.lineTo(0, d)
+                c.closePath()
+              }
+            : undefined
+        }
         clipX={isCover ? 0 : undefined}
         clipY={isCover ? 0 : undefined}
         clipWidth={isCover ? px.w : undefined}
@@ -398,6 +423,7 @@ export function SharedImageLayer({
         <Rect width={px.w} height={px.h} fill="rgba(0,0,0,0.01)" />
         {imageElement ? (
           <SharedImageFxLayer
+            floatSpeed={floatSpeed}
             imageElement={imageElement}
             px={px}
             canvas={canvas}

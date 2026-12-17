@@ -1,3 +1,5 @@
+import { installTheme, type ThemeTemplate } from '@shared/themes'
+import { ThemePanel } from './panels/ThemePanel'
 import { lyricOverlaps } from '@shared/lyrics'
 import {
   EffectPreview,
@@ -134,11 +136,15 @@ export function EditorWorkspace({
       }) satisfies Partial<CanvasStageProps>,
     [updateText, updateTextLayer, updateVisualizer, updateOverlayLayer, stageRef]
   )
+  const [themePreview, setThemePreview] = useState<ThemeTemplate | null>(null)
+  const [samples, showSamples] = useState(false)
   const [draft, setDraft] = useState<SliderDraft | null>(null)
   const [muted, setMuted] = useState(() => new Set<string>())
   const [session, setSession] = useState(project.previewSession)
   if (session !== project.previewSession) {
     setSession(project.previewSession)
+    setThemePreview(null)
+    showSamples(false)
     setDraft(null)
     setMuted(new Set())
   }
@@ -157,13 +163,19 @@ export function EditorWorkspace({
     [muted]
   )
   const rendered = useMemo(
-    () => previewLayout(canvasLayout, draft, muted),
-    [canvasLayout, draft, muted]
+    () =>
+      previewLayout(
+        themePreview ? installTheme(canvasLayout, themePreview) : canvasLayout,
+        draft,
+        muted
+      ),
+    [canvasLayout, draft, muted, themePreview]
   )
   const overlaps = lyricOverlaps(rendered)
   const warnings = layerRows
     .filter((row) => overlaps.has(row.id))
     .map((row) => t(row.nameKey, 'nameArg' in row ? row.nameArg : undefined))
+  if (overlaps.has('theme-progress')) warnings.push(t('themes.progress'))
   const subzoneWarning =
     !canvasLayout.lyricZone?.enabled && project.layout.mainImage.rect.y > SUBTITLE_ZONE_Y
   return (
@@ -171,6 +183,23 @@ export function EditorWorkspace({
       <div className="app-main-row">
         <EffectPreview.Provider value={controls}>
           <SidePanel
+            hasTheme={!!panelView.theme}
+            themePanel={
+              <ThemePanel
+                key={edit.segId ?? 'base'}
+                project={project}
+                target={edit.label}
+                time={pb.frameTime}
+                onTarget={(id) => {
+                  setKfSelT(null)
+                  setSelectedId(null)
+                  project.setEditSegment(id)
+                }}
+                preview={setThemePreview}
+                samples={samples}
+                showSamples={showSamples}
+              />
+            }
             customFontFamily={project.assets.fontFile ? customFont.family : null}
             customFontName={customFont.name}
             onPickFont={project.setFontFile}
@@ -272,7 +301,7 @@ export function EditorWorkspace({
             kfSegId={edit.segId}
             kfSegStartSec={editKfSeg?.startSec ?? 0}
             kfSegEndSec={editKfSeg?.endSec ?? 0}
-            kfDurationSec={pb.duration}
+            kfDurationSec={pb.timelineDuration}
             kfTracks={editKfSeg?.keyframes ?? project.layout.timeline?.keyframes ?? []}
             kfView={panelView}
             onKfTracksChange={(tracks) => {
@@ -303,7 +332,11 @@ export function EditorWorkspace({
               {t('fx.restorePreview')}
             </button>
           )}
+          {themePreview && <span className="theme-preview-note">{t('themes.preview')}</span>}
           <PreviewStage
+            sampleLyrics={
+              samples && !!rendered.theme ? [t('themes.sampleA'), t('themes.sampleB')] : undefined
+            }
             layout={rendered}
             coverElement={project.assets.coverElement}
             bgElement={project.assets.bgElement}
@@ -332,13 +365,13 @@ export function EditorWorkspace({
       {timelineOpen && (
         <TimelineBar
           segments={project.layout.timeline?.segments ?? []}
-          durationSec={pb.duration}
+          durationSec={pb.timelineDuration}
           currentT={pb.currentTime}
           selectedSegmentId={edit.segId}
           onSeek={seekWithClear}
           onSelectSegment={project.setEditSegment}
           onKfSeek={kfSeek}
-          onSplitAt={(t) => project.splitSegment(t, pb.duration)}
+          onSplitAt={(t) => project.splitSegment(t, pb.timelineDuration)}
           onRemoveSegment={(id) => {
             project.removeSegment(id)
             if (project.editSegId === id) project.setEditSegment(null)

@@ -1,3 +1,4 @@
+import { builtinTheme } from '@shared/themes'
 import type { PhaseTimer } from '../export/phaseTimer'
 import { defaultCanvasFxConfig } from '@shared/layout'
 import { customFontFamily } from '../hooks/useCustomFont'
@@ -99,6 +100,11 @@ export function installExportSmoke({
         }
       }
       const st = exporterStateRef.current
+      if (st.phase === 'done' && (st.total !== st.metrics?.frames || st.encoded !== st.total)) {
+        throw new Error(
+          '完成页帧数与编码结果不符 ' + st.encoded + '/' + st.total + ' vs ' + st.metrics?.frames
+        )
+      }
       return {
         resolution: '',
         phase: st.phase,
@@ -123,7 +129,17 @@ export function installExportSmoke({
         const name = 'tail-' + fps + '-' + leadMs
         project.updateText('songTitle', { text: name })
         project.updateAudioEngine({ leadMs, fadeInSec: fadeOutSec ? 0.2 : 0, fadeOutSec })
+        // 在 30 fps 下建立主题段，再切到 60 fps。过渡会从旧版的 128 柱渐变到主题的 120 柱。
         project.updateExport({ resolutionId: '720p', fps })
+        if (leadMs && fps === 30) {
+          const id = project.addSegment(0.7, durationSec + leadMs / 1000)
+          project.setEditSegment(id)
+          project.applyTheme(builtinTheme('clock'))
+          project.updateIntroOutro({ outroFade: 0.5, finalComposite: true })
+          project.updateBeatFx({ particleDensity: 1, particlePreset: 'spark' })
+          project.updateSegmentTransition(id, 'in', { durationSec: 0.75, easing: 'linear' })
+          project.setEditSegment(null)
+        }
         const done = await runExportOnce()
         results.push({ ...done, resolution: name })
         if (done.phase !== 'done') return { ok: false, results }

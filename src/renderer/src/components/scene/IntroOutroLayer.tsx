@@ -69,11 +69,17 @@ export function IntroOutroLayer({
   useEffect(() => {
     if (!fxSlotRef) return
     fxSlotRef.current = (t: number): void => {
-      const a = introOutroAlpha(t, mediaDurationSec ?? 0, layout.introOutro, leadSec ?? 0)
+      const a = introOutroAlpha(
+        t,
+        mediaDurationSec ?? 0,
+        layout.introOutro,
+        leadSec ?? 0,
+        layout.export.fps
+      )
       const black = blackRef.current
       if (black) {
         const opacity = Math.min(1, Math.max(a.intro, a.outro))
-        if (Math.abs(black.opacity() - opacity) > 0.001) black.opacity(opacity)
+        if (black.opacity() !== opacity) black.opacity(opacity)
       }
       const tc = tcGroupRef.current
       // 黑场直接淡入标题卡底色。退场时先隐字，再让底色淡出，避免短暂露出两份标题。
@@ -87,7 +93,7 @@ export function IntroOutroLayer({
     return () => {
       fxSlotRef.current = null
     }
-  }, [fxSlotRef, layout.introOutro, mediaDurationSec, leadSec, standalone])
+  }, [fxSlotRef, layout.introOutro, layout.export.fps, mediaDurationSec, leadSec, standalone])
 
   const title = layout.texts.songTitle
   const artist = layout.texts.artist

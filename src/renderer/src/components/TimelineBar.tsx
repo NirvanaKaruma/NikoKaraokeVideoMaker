@@ -78,7 +78,7 @@ export function TimelineBar(props: TimelineBarProps): React.JSX.Element {
     const seg = props.segments.find((s) => s.id === id)
     if (!seg) return
     const move = (ev: PointerEvent): void => {
-      const t = ((ev.clientX - r.left) / Math.max(1, r.width)) * dur
+      const t = Math.max(0, Math.min(dur, ((ev.clientX - r.left) / Math.max(1, r.width)) * dur))
       let [a, b] = [seg.startSec, seg.endSec]
       if (edge === 'l') a = Math.min(t, b - 0.1)
       else b = Math.max(t, a + 0.1)

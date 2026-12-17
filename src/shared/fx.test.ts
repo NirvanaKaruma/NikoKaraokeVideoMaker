@@ -234,6 +234,20 @@ describe('fx 时间函数库', () => {
     expect(introOutroAlpha(1.234, 10, cfg)).toEqual(introOutroAlpha(1.234, 10, cfg))
   })
 
+  it.each([30, 60])('带前导的片尾在 %i fps 的最后一个可输出帧达到全黑', (fps) => {
+    const lead = 0.317,
+      duration = 2.453333,
+      end = (Math.round((lead + duration) * fps) - 1) / fps
+    const cfg = { introFade: 0, introTitleCard: 0, outroFade: 0.5 }
+    const fade = (t: number): number => introOutroAlpha(t, duration, cfg, lead, fps).outro
+    expect(fade(lead + duration - 0.501)).toBe(0)
+    expect(fade(end - 1 / fps)).toBeLessThan(1)
+    expect(fade(end - 1 / fps)).toBeGreaterThan(0.8)
+    expect(fade(end)).toBe(1)
+    expect(introOutroAlpha(end, duration, { ...cfg, outroFade: 0 }, lead, fps).outro).toBe(0)
+    expect(introOutroAlpha(0, 0, cfg, 0, fps).outro).toBe(0)
+    expect(introOutroAlpha(end, duration, { ...cfg, outroFade: 5 }, lead, fps).outro).toBe(1)
+  })
   it('introOutroAlpha leadSec：lead 期间全黑，音频轴渐变与无 lead 结果逐点对齐（0.7.0）', () => {
     const cfg = { introFade: 1, introTitleCard: 2, outroFade: 1 }
     const lead = 2

@@ -119,6 +119,39 @@ for (const [mode, arg = mode, expected] of cases) {
               ]
             : encoded
         if (mode === 'expressive') assert.equal(encoded, entry.resolution === '720p+af' ? 210 : 150)
+        // 有前导的两个样片在独立主题尾段叠加火花。末帧要达到全黑，前一帧仍在淡出。
+        if (mode === 'boundary' && entry.resolution.endsWith('-317')) {
+          const tail = spawnSync(
+            ffmpeg,
+            [
+              '-v',
+              'error',
+              '-xerror',
+              '-i',
+              file,
+              '-an',
+              '-vf',
+              'select=gte(n\\,' + (actual - 2) + '),format=gray',
+              '-fps_mode',
+              'passthrough',
+              '-f',
+              'rawvideo',
+              'pipe:1'
+            ],
+            { windowsHide: true, timeout: 30000, maxBuffer: 4 * 1024 * 1024 }
+          )
+          if (tail.error) throw tail.error
+          assert.equal(tail.status, 0)
+          const pixels = 1280 * 720
+          assert.equal(tail.stdout.length, 2 * pixels)
+          const [penultimate, last] = [0, pixels].map((offset) =>
+            tail.stdout.subarray(offset, offset + pixels).reduce((max, v) => Math.max(max, v), 0)
+          )
+          assert.ok(
+            last <= 4 && penultimate > last,
+            entry.resolution + ' 淡出末两帧峰值 ' + penultimate + ' → ' + last
+          )
+        }
         frames.push({ resolution: entry.resolution, encoded, actual, expected: expectedFrames })
         assert.equal(actual, expectedFrames, entry.resolution + ' 混流后视频帧数异常')
         assert.equal(actual, encoded, entry.resolution + ' 编码与成片帧数不一致')

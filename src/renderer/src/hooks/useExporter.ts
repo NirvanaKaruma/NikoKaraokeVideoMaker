@@ -1,3 +1,4 @@
+import { prepareThemeScenes } from '../components/scene/themeArt'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ProjectLayout } from '@shared/layout'
 import { RESOLUTIONS } from '@shared/layout'
@@ -187,10 +188,11 @@ export function useExporter(args: UseExporterArgs): {
           off()
           if (mergeIdRef.current === mergeId) mergeIdRef.current = null
         }
+        // 保留编码阶段的真实帧数（包含前导），不要按原曲时长重新估算。
         update({
           phase: 'done',
-          encoded: a.durationMs ? Math.round((a.durationMs / 1000) * layout.export.fps) : 0,
-          total: a.durationMs ? Math.round((a.durationMs / 1000) * layout.export.fps) : 0,
+          encoded: result.metrics?.frames ?? previous?.total ?? 0,
+          total: result.metrics?.frames ?? previous?.total ?? 0,
           mergePercent: 100,
           message: t('exporter.exportDone', { path: a.outputPathRef.current ?? '' })
         })
@@ -251,8 +253,16 @@ export function useExporter(args: UseExporterArgs): {
     abortRef.current = abort
     a.outputPathRef.current = outputPath
     setState({ ...IDLE_EXPORT, phase: 'preparing', message: t('exporter.preparing'), outputPath })
+    try {
+      await prepareThemeScenes(a.layout)
+    } catch (error) {
+      if (!abort.signal.aborted && abortRef.current === abort)
+        update({ phase: 'error', error: String(error) })
+      return
+    }
+    if (abort.signal.aborted || abortRef.current !== abort) return
     setStageRequest({ width: resolution.width, height: resolution.height })
-  }, [])
+  }, [update])
 
   const cancel = useCallback(() => {
     abortRef.current?.abort()

@@ -1,3 +1,4 @@
+import { restoreTheme } from '@shared/themes'
 import { restoreLyricZone } from '@shared/lyrics'
 import {
   DEFAULT_LAYOUT,
@@ -155,12 +156,17 @@ export async function serializeProject(
 export function restoreLayout(incoming: ProjectLayout): ProjectLayout {
   const base = structuredClone(DEFAULT_LAYOUT)
   function restoreScene(l: SceneLayout): SceneLayout {
+    const theme = restoreTheme(l.theme)
     return {
       ...sceneOf(base),
       ...sceneOf(l),
+      ...(l.theme ? { theme } : {}),
       background: {
         ...base.background,
         ...l.background,
+        ...(!theme && l.background?.imageSource === 'theme'
+          ? { imageSource: 'cover' as const }
+          : {}),
         fx: { ...base.background.fx, ...l.background?.fx }
       },
       mainImage: {

@@ -40,6 +40,9 @@ export interface ProjectController {
   assets: ProjectAssets
   fileError: string | null
   notice: string | null
+  applyThemeToAll: (template: import('@shared/themes').ThemeTemplate) => void
+  applyTheme: (template: import('@shared/themes').ThemeTemplate | null) => void
+  updateTheme: (patch: Partial<import('@shared/themes').ThemeSettings>) => void
   updateBackground: (patch: Partial<BackgroundConfig>) => void
   updateMainRect: (rect: NormRect) => void
   updateMainImage: (patch: Partial<MainImageConfig>) => void

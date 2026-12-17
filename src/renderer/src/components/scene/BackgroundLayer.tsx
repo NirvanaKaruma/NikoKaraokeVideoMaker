@@ -49,12 +49,18 @@ export function BackgroundLayer({
   const blurRadiusMemo = useMemo(() => blurRadius, [blurRadius])
 
   // 图片来源：自定义（用户额外上传）优先，否则封面图
-  const sourceImage = background.imageSource === 'custom' && bgElement ? bgElement : coverElement
+  const isPlate = background.imageSource === 'theme'
+  const sourceImage = isPlate
+    ? bgElement
+    : background.imageSource === 'custom' && bgElement
+      ? bgElement
+      : coverElement
 
   // 背景专用半分辨率画布副本：Konva 缓存会污染共享图片元素的纹理（主图会被画成背景缓存内容），
   // 因此背景永远使用自己的私有副本，主图继续用原始图片（性能与正确性兼得）
   const bgSource = useMemo(() => {
     if (!sourceImage) return null
+    if (isPlate) return sourceImage
     const iw = imgW(sourceImage)
     const ih = imgH(sourceImage)
     if (iw === 0 || ih === 0) return null
@@ -64,7 +70,7 @@ export function BackgroundLayer({
     const ctx = c.getContext('2d')
     if (ctx) ctx.drawImage(sourceImage, 0, 0, c.width, c.height)
     return c
-  }, [sourceImage])
+  }, [sourceImage, isPlate])
 
   let cover: React.JSX.Element | null = null
   if (background.useImage && bgSource) {
@@ -89,10 +95,13 @@ export function BackgroundLayer({
   useEffect(() => {
     const node = bgRef.current
     if (node) {
-      node.cache({ pixelRatio: CACHE_RATIO })
+      if (isPlate && !showBlur) node.clearCache()
+      else node.cache({ pixelRatio: CACHE_RATIO })
       node.getLayer()?.batchDraw()
     }
   }, [
+    isPlate,
+    showBlur,
     background.useImage,
     background.color,
     background.blur,

@@ -1,3 +1,4 @@
+import { checkThemes } from './themeSmoke'
 import { checkExpressiveFx } from './expressiveSmoke'
 import type Konva from 'konva'
 import { defaultCanvasFxConfig } from '@shared/layout'
@@ -992,5 +993,6 @@ export async function runAudioSmoke(
     }
   }
 
+  checks.push(...(await checkThemes(projectRefArg, stage)))
   return { ok: checks.every((c) => c.pass), checks }
 }

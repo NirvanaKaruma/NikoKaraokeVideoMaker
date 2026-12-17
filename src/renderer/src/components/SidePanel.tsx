@@ -29,9 +29,11 @@ import type {
 import type { CutTransitionSpec, PropertyTrack } from '@shared/timeline'
 import type { SelectableId } from './SceneLayers'
 
-export type SideTab = 'assets' | 'layers' | 'text' | 'visualizer' | 'fx' | 'keyframes'
+export type SideTab = 'assets' | 'layers' | 'text' | 'visualizer' | 'fx' | 'keyframes' | 'themes'
 
 export interface SidePanelProps {
+  themePanel: React.ReactNode
+  hasTheme: boolean
   // 附加图层（0.8.0）
   overlayLayers: OverlayLayerConfig[]
   overlayImageUrls: Record<string, string | null>
@@ -173,7 +175,8 @@ const TABS: { id: SideTab; labelKey: string }[] = [
   { id: 'text', labelKey: 'tabs.text' },
   { id: 'visualizer', labelKey: 'tabs.visualizer' },
   { id: 'fx', labelKey: 'tabs.fx' },
-  { id: 'keyframes', labelKey: 'tabs.keyframes' }
+  { id: 'keyframes', labelKey: 'tabs.keyframes' },
+  { id: 'themes', labelKey: 'themes.title' }
 ]
 
 /** 左侧面板：常驻播放控制 + 分类 tab（M5 UI 重构：避免单列无限堆叠） */
@@ -234,6 +237,7 @@ export function SidePanel(props: SidePanelProps): React.JSX.Element {
         ))}
       </div>
       <div className="tab-content">
+        {tab === 'themes' && props.themePanel}
         {tab === 'assets' && (
           <>
             <InputPanel
@@ -261,6 +265,7 @@ export function SidePanel(props: SidePanelProps): React.JSX.Element {
               onMove={props.onOverlayMove}
             />
             <BackgroundPanel
+              hasTheme={props.hasTheme}
               background={props.background}
               bgUrl={props.bgUrl}
               bgFile={props.bgFile}

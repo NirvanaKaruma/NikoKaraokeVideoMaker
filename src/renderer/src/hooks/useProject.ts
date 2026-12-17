@@ -1,3 +1,4 @@
+import { installTheme, type ThemeSettings, type ThemeTemplate } from '@shared/themes'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   type AudioEngineConfig,
@@ -172,6 +173,35 @@ export function useProject(): ProjectController {
   const assetEdits = useAssetEdits(store, actions)
   const layers = useProjectLayers(actions, store.loadOverlayUrl)
   const timeline = useProjectTimeline(actions)
+  const applyTheme = useCallback(
+    (template: ThemeTemplate | null) => {
+      commit((l) => installTheme(l, template), null)
+    },
+    [commit]
+  )
+  const applyThemeToAll = useCallback(
+    (template: ThemeTemplate) => {
+      const layout = layoutRef.current
+      pushHistory()
+      const next = installTheme(layout, template)
+      const segments = layout.timeline.segments.map((seg) =>
+        seg.layout
+          ? {
+              ...seg,
+              layout: sceneOf(installTheme({ ...seg.layout, timeline: layout.timeline }, template))
+            }
+          : seg
+      )
+      applyLayout({ ...next, timeline: { ...layout.timeline, segments } })
+    },
+    [pushHistory, applyLayout]
+  )
+  const updateTheme = useCallback(
+    (patch: Partial<ThemeSettings>) => {
+      commit((l) => (l.theme ? { ...l, theme: { ...l.theme, ...patch } } : l), null)
+    },
+    [commit]
+  )
   const updateBackground = useCallback(
     (patch: Partial<BackgroundConfig>) => {
       commit((l) => ({ ...l, background: { ...l.background, ...patch } }))
@@ -370,6 +400,9 @@ export function useProject(): ProjectController {
     setEditSegment,
     setKfCurT,
     setKfAuto,
+    applyTheme,
+    applyThemeToAll,
+    updateTheme,
     updateBackground,
     updateMainRect,
     updateMainImage,

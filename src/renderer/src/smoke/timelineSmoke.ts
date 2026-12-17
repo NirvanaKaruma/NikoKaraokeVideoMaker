@@ -1,7 +1,9 @@
+import { builtinTheme } from '@shared/themes'
 import { resolveLayoutAt } from '@shared/timeline'
 import type { SmokeContext } from './useSmoke'
 import {
   sleep,
+  waitForSmokeState,
   countDiffPixels,
   captureRegion,
   makeSyntheticCoverFile,
@@ -195,6 +197,51 @@ export function installTimelineSmoke({ projectRef, stageRef, pbRef }: SmokeConte
         String(bpmS2) +
         ' 段外=' +
         String(bpmOut)
+    )
+    pj.updateAudioEngine({ leadMs: 500 })
+    const tail = pj.addSegment(8, 8.5)
+    pj.setEditSegment(tail)
+    pj.applyTheme(builtinTheme('snow'))
+    pj.setEditSegment(null)
+    pj.updateExport({ fps: 60 })
+    await waitForSmokeState(
+      () => pbRef.current.timelineDuration === 8.5 && projectRef.current.layout.export.fps === 60
+    )
+    pbRef.current.seek(8.5)
+    await waitForSmokeState(
+      () =>
+        pbRef.current.currentTime === 8.5 &&
+        !!st.findOne('.theme-progress') &&
+        pbRef.current.bars.length === 120
+    )
+    const end = pbRef.current
+    add(
+      '末帧保留前导延长区内的独立主题',
+      end.currentTime === 8.5 &&
+        Math.abs(end.frameTime - (8.5 - 1 / 60)) < 1e-6 &&
+        !!st.findOne('.theme-progress') &&
+        end.bars.length === 120,
+      '播放头 ' + end.currentTime + '，画面 ' + end.frameTime + '，柱数 ' + end.bars.length
+    )
+    pj.updateAudioEngine({ leadMs: 0 })
+    await waitForSmokeState(() => pbRef.current.currentTime === 8 && !st.findOne('.theme-progress'))
+    add(
+      '缩短前导同步收回越界播放头',
+      pbRef.current.currentTime === 8 && !st.findOne('.theme-progress'),
+      '当前时间 ' +
+        pbRef.current.currentTime +
+        '，时长 ' +
+        pbRef.current.timelineDuration +
+        '，画面 ' +
+        pbRef.current.frameTime
+    )
+    pj.undo()
+    await waitForSmokeState(() => pbRef.current.timelineDuration === 8.5)
+    add(
+      '撤销前导修改不丢失尾段',
+      pbRef.current.timelineDuration === 8.5 &&
+        projectRef.current.layout.timeline.segments.some((s) => s.id === tail),
+      '时长 ' + pbRef.current.timelineDuration
     )
     return { ok: checks.every((c) => c.pass), checks }
   }

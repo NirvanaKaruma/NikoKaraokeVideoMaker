@@ -37,6 +37,8 @@ export function MainImageLayer({
 }): React.JSX.Element {
   return (
     <SharedImageLayer
+      chamfer={layout.theme?.id === 'neon' && layout.theme.decoration > 0}
+      floatSpeed={layout.theme?.id === 'ocean' && layout.theme.useArtwork ? layout.theme.speed : 0}
       imageElement={coverElement}
       rect={layout.mainImage.rect}
       fillMode={layout.mainImage.fillMode}

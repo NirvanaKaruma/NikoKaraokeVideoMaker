@@ -23,6 +23,11 @@ export function lyricOverlaps(scene: SceneLayout): Set<string> {
     if (scene.layers && !scene.layers.some((item) => item.id === id && !item.hidden)) return
     if (r.x < 1 && r.x + r.w > 0 && r.y < 1 && r.y + r.h > 1 - zone.height) ids.add(id)
   }
+  if (
+    scene.theme?.progress &&
+    scene.theme.y + (scene.theme.id === 'ocean' ? 0.03 : 0.019) > 1 - zone.height
+  )
+    ids.add('theme-progress')
   add('main', scene.mainImage.rect)
   add('visualizer', scene.visualizer.rect)
   for (const key of ['songTitle', 'artist'] as const) {

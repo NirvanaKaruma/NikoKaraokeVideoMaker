@@ -1,3 +1,4 @@
+import { prepareThemeScenes } from '../components/scene/themeArt'
 import type Konva from 'konva'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { ProjectLayout } from '@shared/layout'
@@ -57,6 +58,11 @@ export function usePreviewLayout(project: ProjectController, previewVolume: numb
     }
     return m
   }, [project.assets.overlayImages])
+  // Warm every referenced backdrop before playback reaches the first segment cut.
+  const { theme, timeline } = project.layout
+  useEffect(() => {
+    if (timeline.segments.length) void prepareThemeScenes({ theme, timeline }).catch(console.error)
+  }, [theme, timeline])
   const previewAt = useMemo(() => previewResolver(project.layout), [project.layout])
   const visualizerAt = useCallback((time: number) => previewAt(time).visualizer, [previewAt])
   const pb = useAudioPlayback(
@@ -68,9 +74,10 @@ export function usePreviewLayout(project: ProjectController, previewVolume: numb
     playTimeRef,
     project.layout.audio.leadMs,
     previewVolume,
-    visualizerAt
+    visualizerAt,
+    project.layout.export.fps
   )
-  const canvasLayout = previewAt(pb.currentTime)
+  const canvasLayout = previewAt(pb.frameTime)
   /** T9：重叠校验（非破坏：标红提示；缝隙=全局基线显示，无需处理） */
   const overlapIds = useMemo(
     () => segmentOverlaps({ segments: project.layout.timeline?.segments ?? [] }).flat(),
@@ -80,12 +87,17 @@ export function usePreviewLayout(project: ProjectController, previewVolume: numb
   const beatsAt = useMemo(() => (u: number) => beatTimeAt(project.layout, u), [project.layout])
   const { clampTimelineToDuration } = project
 
-  /** T9：音频时长变化 → 片段边界自动修正（无改动 no-op，不会循环入史） */
+  // 仅在本次音频解码完成时修剪片段。编辑前导或切换工程的过渡帧不能误删尾段。
+  const clampedAnalyzer = useRef<typeof pb.analyzer>(null)
   useEffect(() => {
-    if (pb.status === 'ready' && pb.duration > 0) {
-      clampTimelineToDuration(pb.duration)
+    if (!pb.analyzer) {
+      clampedAnalyzer.current = null
+      return
     }
-  }, [pb.status, pb.duration, clampTimelineToDuration])
+    if (pb.status !== 'ready' || pb.analyzer === clampedAnalyzer.current) return
+    clampedAnalyzer.current = pb.analyzer
+    if (pb.duration > 0) clampTimelineToDuration(pb.timelineDuration)
+  }, [pb.status, pb.analyzer, pb.duration, pb.timelineDuration, clampTimelineToDuration])
   return {
     pb,
     canvasLayout,

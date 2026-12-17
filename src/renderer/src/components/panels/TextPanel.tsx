@@ -1,3 +1,4 @@
+import { fitText } from '../scene/fitText'
 import { EntryBlock } from './FxPanel'
 import type { TextLayerConfig } from '@shared/layout'
 import { useLocale } from '../../hooks/useLocale'
@@ -68,6 +69,11 @@ function StyleControls({
       <label className="field">
         <span>{t('textPanel.font')}</span>
         <select value={s.fontFamily} onChange={(e) => setStyle({ fontFamily: e.target.value })}>
+          {!BUILTIN_FONTS.some((f) => f.value === s.fontFamily) &&
+            s.fontFamily !== customFontFamily &&
+            !systemFonts.some((f) => systemFontValue(f) === s.fontFamily) && (
+              <option value={s.fontFamily}>{s.fontFamily.split(',')[0]}</option>
+            )}
           <optgroup label={t('textPanel.commonFonts')}>
             {BUILTIN_FONTS.map((f) => (
               <option key={f.labelKey} value={f.value}>
@@ -111,6 +117,52 @@ function StyleControls({
         />
         <span>{t('textPanel.bold')}</span>
       </label>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={!!s.italic}
+          onChange={(e) => setStyle({ italic: e.target.checked })}
+        />
+        {t('textPanel.italic')}
+      </label>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={!!s.autoFit}
+          onChange={(e) => setStyle({ autoFit: e.target.checked })}
+        />
+        {t('textPanel.autoFit')}
+      </label>
+      {s.autoFit && fitText(cfg).wrap && <p className="theme-note">{t('textPanel.wrapHint')}</p>}
+      <label className="field">
+        <span>{t('textPanel.align')}</span>
+        <select
+          value={s.align}
+          onChange={(e) => setStyle({ align: e.target.value as typeof s.align })}
+        >
+          {['left', 'center', 'right'].map((v) => (
+            <option key={v} value={v}>
+              {t(`textPanel.${v}`)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <DeferredSlider
+        label={() => t('textPanel.letterSpacing')}
+        min={0}
+        max={0.5}
+        step={0.005}
+        value={s.letterSpacing ?? 0}
+        onCommit={(letterSpacing) => setStyle({ letterSpacing })}
+      />
+      <DeferredSlider
+        label={() => t('textPanel.lineHeight')}
+        min={0.8}
+        max={2}
+        step={0.01}
+        value={s.lineHeight ?? 1}
+        onCommit={(lineHeight) => setStyle({ lineHeight })}
+      />
       <label className="field">
         <span>{t('textPanel.textColor')}</span>
         <input type="color" value={s.color} onChange={(e) => setStyle({ color: e.target.value })} />

@@ -1,3 +1,10 @@
+import type Konva from 'konva'
+import { Shape } from 'react-konva'
+import { songProgress } from '@shared/themes'
+import { imgW, imgH } from './geometry'
+import { useThemeArt, coverMatte } from './themeArt'
+import { drawAtmosphere } from './themeAtmosphere'
+import { drawCaption, drawFrame, drawProgress } from './themeShapes'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Line as SnapLineNode, Layer } from 'react-konva'
 import {
@@ -51,6 +58,88 @@ export function SceneLayers(props: SceneLayersProps): React.JSX.Element {
   )
   const defaultCanvas = useMemo(() => ({ width: LOGICAL_WIDTH, height: LOGICAL_HEIGHT }), [])
   const canvas = canvasSize ?? defaultCanvas
+  const { theme } = layout
+  const art = useThemeArt(theme)
+  const main = theme?.useArtwork
+    ? (art?.whale ?? art?.sleeve ?? null)
+    : (coverElement ?? art?.sleeve ?? null)
+  const { rect, fillMode, fx } = layout.mainImage
+  const needsMatte =
+    theme &&
+    theme.id !== 'ocean' &&
+    theme.decoration > 0 &&
+    main &&
+    fx.mask === 'none' &&
+    fillMode === 'contain' &&
+    imgW(main) > 0 &&
+    imgH(main) > 0 &&
+    Math.abs(imgW(main) / imgH(main) - (rect.w * canvas.width) / (rect.h * canvas.height)) > 0.01
+  const matte = useMemo(() => (needsMatte && main ? coverMatte(main) : null), [needsMatte, main])
+  const atmosphereRef = useRef<Konva.Shape>(null)
+  const frameRef = useRef<Konva.Shape>(null)
+  const progressRef = useRef<Konva.Shape>(null)
+  const spectrumSlot = useRef<((values: number[]) => void) | null>(null)
+  useEffect(() => {
+    if (!barsHandleRef) return
+    barsHandleRef.current = (values) => {
+      spectrumSlot.current?.(values)
+      if (theme?.id === 'clock') frameRef.current?.setAttr('levels', values)
+    }
+    return () => {
+      barsHandleRef.current = null
+    }
+  }, [barsHandleRef, theme?.id])
+  useEffect(() => {
+    frameRef.current?.setAttr('levels', bars)
+  }, [bars])
+  const paint = (
+    pass: 'background' | 'frame' | 'progress' | 'caption'
+  ): React.JSX.Element | null => {
+    if (!theme) return null
+    return (
+      <Shape
+        name={'theme-' + pass}
+        listening={false}
+        perfectDrawEnabled={false}
+        ref={
+          pass === 'background'
+            ? atmosphereRef
+            : pass === 'frame'
+              ? frameRef
+              : pass === 'progress'
+                ? progressRef
+                : undefined
+        }
+        sceneFunc={(context, node) => {
+          const c = context._context
+          const seconds = (node.getAttr('seconds') ?? 0) * theme.speed
+          const p = songProgress(
+            node.getAttr('audioTime') ?? 0,
+            mediaDurationSec ?? 0,
+            layout.export.fps,
+            audioLeadSec ?? 0
+          )
+          c.save()
+          c.scale(canvas.width / 1920, canvas.height / 1080)
+          switch (pass) {
+            case 'background':
+              drawAtmosphere(c, theme, seconds, p, layout)
+              break
+            case 'frame':
+              drawFrame(c, layout, theme, seconds, node.getAttr('levels') ?? bars, matte)
+              break
+            case 'caption':
+              drawCaption(c, layout, theme)
+              break
+            case 'progress':
+              drawProgress(c, theme, p)
+              break
+          }
+          c.restore()
+        }}
+      />
+    )
+  }
   const show = (name: SceneLayerName): boolean => !layers || layers.includes(name)
   // 吸附上下文（0.9.0）：目标集（排除自身由拖动组负责）+ 开关；引导线 state 驱动 SnapGuidesLayer
   const [snapGuides, setSnapGuides] = useState<SnapLine[]>([])
@@ -94,6 +183,9 @@ export function SceneLayers(props: SceneLayersProps): React.JSX.Element {
     if (!layerFxRef) return
     layerFxRef.current = (t: number, audioT?: number) => {
       const at = audioT ?? t
+      atmosphereRef.current?.setAttrs({ seconds: t, audioTime: at })
+      frameRef.current?.setAttr('seconds', t)
+      progressRef.current?.setAttr('audioTime', at)
       bgFxSlot.current?.(t, at)
       imgFxSlot.current?.(t, at)
       titleFxSlot.current?.(t)
@@ -124,7 +216,15 @@ export function SceneLayers(props: SceneLayersProps): React.JSX.Element {
   return (
     <>
       {layerItems.map((item) => {
-        if (item.hidden) return null
+        if (item.hidden) {
+          if (item.id === 'visualizer' && theme?.progress && show('visualizer'))
+            return (
+              <Layer key="progress" name="theme-progress" listening={false}>
+                {paint('progress')}
+              </Layer>
+            )
+          return null
+        }
         if (!show(elemName(item.id))) return null
         switch (item.id) {
           case 'background':
@@ -133,19 +233,25 @@ export function SceneLayers(props: SceneLayersProps): React.JSX.Element {
                 <BackgroundLayer
                   layout={layout}
                   coverElement={coverElement}
-                  bgElement={bgElement}
+                  bgElement={
+                    layout.background.imageSource === 'theme' && theme
+                      ? (art?.plate ?? null)
+                      : bgElement
+                  }
                   analyzer={analyzer}
                   canvas={canvas}
                   layerFxSlotRef={bgFxSlot}
                 />
+                {paint('background')}
               </Layer>
             )
           case 'main':
             return (
               <Layer key={item.id} name="main">
+                {paint('frame')}
                 <MainImageLayer
                   layout={layout}
-                  coverElement={coverElement}
+                  coverElement={main}
                   canvas={canvas}
                   selectedId={selectedId}
                   locked={item.locked}
@@ -162,6 +268,7 @@ export function SceneLayers(props: SceneLayersProps): React.JSX.Element {
             const kind = item.id
             return (
               <Layer key={item.id} name={kind}>
+                {kind === 'songTitle' && paint('caption')}
                 <TextNode
                   kind={kind}
                   cfg={kind === 'songTitle' ? layout.texts.songTitle : layout.texts.artist}
@@ -179,7 +286,9 @@ export function SceneLayers(props: SceneLayersProps): React.JSX.Element {
           case 'visualizer':
             return (
               <Layer key={item.id} name="visualizer">
+                {paint('progress')}
                 <VisualizerLayer
+                  theme={theme}
                   config={layout.visualizer}
                   bars={bars}
                   canvas={canvas}
@@ -188,7 +297,7 @@ export function SceneLayers(props: SceneLayersProps): React.JSX.Element {
                   snapCtxRef={snapCtxRef}
                   onSelect={onSelect}
                   onRectChange={onVisualizerRectChange}
-                  barsHandleRef={barsHandleRef}
+                  barsHandleRef={spectrumSlot}
                   frameTRef={frameTRef}
                 />
               </Layer>

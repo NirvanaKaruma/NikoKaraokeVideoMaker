@@ -1,3 +1,5 @@
+import type { ThemeSettings } from '@shared/themes'
+import { drawThemeSpectrum } from './themeSpectrum'
 import { drawSpectrumFx } from './spectrumFx'
 import type Konva from 'konva'
 import { useEffect, useMemo, useRef } from 'react'
@@ -16,6 +18,7 @@ import type { SelectableId, SnapCtx } from './types'
 import { snapDragNode, clampPos, SELECT_BORDER } from './geometry'
 
 interface VisualizerLayerProps {
+  theme?: ThemeSettings
   config: VisualizerConfig
   /** 0–1 柱高数组（长度 = barCount）；预览=实时频谱，导出=逐帧频谱 */
   bars: number[]
@@ -50,6 +53,7 @@ function linePts(heights: number[], slot: number, baseY: number, maxH: number): 
 
 export function VisualizerLayer({
   config,
+  theme,
   bars,
   canvas,
   selected,
@@ -197,6 +201,8 @@ export function VisualizerLayer({
     implRef.current.bars = applyBars
     implRef.current.frame = (t: number) => {
       lastTRef.current = t
+      if (style === 'bars' && theme?.spectrum === 'wave')
+        spectrumRef.current?.setAttr('waveSeconds', t)
       if (style === 'flow') applyBars(barsRef.current)
     }
   })
@@ -206,7 +212,7 @@ export function VisualizerLayer({
   // "旧包络+新相位"直到下次播放触发。
   useEffect(() => {
     if (style === 'flow' || spectrumRef.current) implRef.current.bars(bars)
-  }, [bars, style])
+  }, [bars, style, theme?.spectrum])
 
   // 首绘：style/几何变化后，等 refs 绑定完成再跑一次全量更新（React props 不驱动 Line points）。
   useEffect(() => {
@@ -260,7 +266,8 @@ export function VisualizerLayer({
   // 命令式更新 → 与播放末帧连续，无突变，也无 React 覆盖风险。
 
   const renderShape = (): React.JSX.Element[] | React.JSX.Element => {
-    if (style === 'mirror' || style === 'neon' || style === 'doubleRing') {
+    const themed = style === 'bars' && theme && theme.spectrum !== 'classic'
+    if (themed || style === 'mirror' || style === 'neon' || style === 'doubleRing') {
       return (
         <Shape
           ref={spectrumRef}
@@ -269,7 +276,17 @@ export function VisualizerLayer({
           listening={false}
           perfectDrawEnabled={false}
           sceneFunc={(context, node) =>
-            drawSpectrumFx(context._context, config, node.getAttr('levels') ?? bars, px.w, px.h)
+            themed
+              ? drawThemeSpectrum(
+                  context._context,
+                  theme,
+                  config,
+                  node.getAttr('levels') ?? bars,
+                  px.w,
+                  px.h,
+                  node.getAttr('waveSeconds') ?? 0
+                )
+              : drawSpectrumFx(context._context, config, node.getAttr('levels') ?? bars, px.w, px.h)
           }
         />
       )

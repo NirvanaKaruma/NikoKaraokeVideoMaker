@@ -32,6 +32,14 @@ export function previewLayout(
   if (draft) patch(draft.path, draft.value)
   for (const path of muted) patch(path, 0)
   if (muted.has('*')) {
+    if (scene.theme)
+      Object.assign(scene.theme, {
+        speed: 0,
+        density: 0,
+        decoration: 0,
+        spectrum: 'classic',
+        progress: false
+      })
     scene.canvasFx = { effects: {} }
     scene.background.fx = { ...DEFAULT_LAYOUT.background.fx }
     scene.mainImage.fx = {

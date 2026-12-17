@@ -26,6 +26,48 @@ export function frameBars(
   return Array.from(smoothBarsFx(state, target, cfg.attack, cfg.decay, cfg.peakFall))
 }
 
+/** 暂停或跳转时丢弃上一位置的峰值，按导出帧率重放一小段频谱历史。
+ * 极慢的衰减也只回算 90 帧，避免拖动开销随歌曲长度增长。正常播放仍逐帧更新。 */
+export function seekFrameBars(
+  analyzer: SpectrumAnalyzer,
+  configAt: (time: number) => VisualizerConfig,
+  time: number,
+  leadSec: number,
+  fps: number,
+  state: SmoothFxState
+): number[] {
+  state.prev = null
+  state.peak = null
+  const rate = Number.isFinite(fps) && fps > 0 ? fps : 30
+  const tick = time * rate
+  // 消除整帧位置的浮点误差，避免在片段边界多取上一段一帧。
+  const frame = Math.abs(tick - Math.round(tick)) < 1e-7 ? Math.round(tick) : tick
+  const t = frame / rate
+  const cfg = configAt(t)
+  if (t >= leadSec) {
+    // 只用当前片段的衰减时间会漏掉切点前的峰值。向前取样时按遇到的
+    // 最慢衰减扩展窗口，柱数改变时 smoothBarsFx 自行重置，便无需再往前找。
+    const limit = Math.min(90, Math.floor(frame), Math.floor(frame - leadSec * rate) + 1)
+    const history: VisualizerConfig[] = []
+    let settle = 0,
+      fall = 0,
+      current = cfg
+    for (let i = 1; i <= limit; i++) {
+      const memory = Math.min(1, Math.max(0, current.attack, current.decay))
+      settle = Math.max(settle, memory >= 1 ? 90 : Math.ceil(Math.log(1e-5) / Math.log(memory)))
+      if (current.peakFall > 0) fall = Math.max(fall, Math.ceil(1 / current.peakFall))
+      if (i > settle + fall) break
+      current = configAt((frame - i) / rate)
+      if (current.barCount !== cfg.barCount) break
+      history.push(current)
+    }
+    for (let i = history.length; i > 0; i--) {
+      frameBars(analyzer, history[i - 1], (frame - i) / rate - leadSec, state)
+    }
+  }
+  return frameBars(analyzer, cfg, t - leadSec, state)
+}
+
 function hasEffects({ beat, canvasFx }: SceneLayout): boolean {
   return beat.particleDensity > 0 || Object.values(canvasFx.effects).some((e) => e.strength > 0)
 }

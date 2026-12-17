@@ -27,6 +27,10 @@ export interface CanvasSize {
 }
 
 export interface TextStyle {
+  letterSpacing?: number
+  lineHeight?: number
+  autoFit?: boolean
+  italic?: boolean
   fontFamily: string
   /** 相对画布高（0–1） */
   fontSize: number
@@ -46,7 +50,7 @@ export interface BackgroundConfig {
   /** false = 纯色背景，不用图片 */
   useImage: boolean
   /** 背景图片来源：cover = 封面图（默认）；custom = 额外上传的独立背景图 */
-  imageSource: 'cover' | 'custom'
+  imageSource: 'cover' | 'custom' | 'theme'
   /** 背景色；透明封面先与此色合成再模糊 */
   color: string
   /** 高斯模糊强度 0–100 */
@@ -430,6 +434,7 @@ export function videoBitrateKbpsFor(
 
 /** 片段只保存场景属性，避免每段携带修改时的整棵时间轴。 */
 export interface SceneLayout {
+  theme?: import('./themes').ThemeSettings
   version: 1
   canvas: CanvasSize
   background: BackgroundConfig
@@ -610,6 +615,7 @@ function movingOutline(fx: ImageFxConfig): boolean {
 }
 /** 0.9.0 动效快照：是否存在随时间变化的特效（无 → 导出走静态缓存快速路径，输出与 0.4.0 一致） */
 export function hasDynamicFx(layout: ProjectLayout): boolean {
+  if (layout.theme) return true
   const b = layout.background.fx
   if (b.kenBurns > 0 || b.bassBrightness > 0 || b.bassHue > 0) return true
   const i = layout.mainImage.fx

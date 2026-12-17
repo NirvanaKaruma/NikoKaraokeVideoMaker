@@ -1,3 +1,4 @@
+import { builtinTheme, captureTheme } from '@shared/themes'
 import { act, createElement, useEffect } from 'react'
 import { KonvaRenderer } from 'react-konva'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -251,6 +252,56 @@ describe('工程读写和历史', () => {
 })
 
 describe('时间轴编辑', () => {
+  it('主题整组撤销，片段写时复制，全曲应用保持时间轴、文字、封面与自动关键帧', async () => {
+    await act(() => {
+      project.setCoverFile(image('cover'))
+      project.updateTextGlobal('songTitle', { text: '朝焼け' })
+      project.updateAudioEngine({ leadMs: 350 })
+      project.splitSegment(2, 5)
+      project.setEditSegment(null)
+      project.setKfCurT(1.2)
+      project.setKfAuto(true)
+    })
+    const base = project.layout
+    const cover = project.assets.coverFile
+    await act(() => project.applyTheme(builtinTheme('orbit')))
+    expect(project.layout.theme?.id).toBe('orbit')
+    expect(project.layout.timeline).toEqual(base.timeline)
+    expect(project.assets.coverFile).toBe(cover)
+    await act(() => project.undo())
+    expect(project.layout).toEqual(base)
+    await act(() => project.redo())
+    const id = project.layout.timeline.segments[0].id
+    await act(() => {
+      project.setEditSegment(id)
+      project.applyTheme(builtinTheme('clock', 2))
+      project.updateTheme({ speed: 1.6, caption: 'ASTRA' })
+    })
+    expect(project.layout.theme?.id).toBe('orbit')
+    expect(project.view.theme?.id).toBe('clock')
+    expect(project.layout.timeline.segments[0].keyframes).toEqual([])
+    const saved = await project.buildProjectFile()
+    await act(async () => {
+      await project.applyProjectFile(saved)
+    })
+    const restored = project.layout
+    expect(resolveLayoutAt(restored, 1).theme).toMatchObject({
+      id: 'clock',
+      variant: 2,
+      speed: 1.6,
+      caption: 'ASTRA'
+    })
+    expect(resolveLayoutAt(restored, 3).theme?.id).toBe('orbit')
+    await act(() => project.applyThemeToAll(captureTheme(resolveLayoutAt(restored, 1))))
+    for (const t of [1, 3]) {
+      const scene = resolveLayoutAt(project.layout, t)
+      expect(scene.theme?.id).toBe('clock')
+      expect(scene.texts.songTitle.text).toBe('朝焼け')
+      expect(scene.audio.leadMs).toBe(350)
+    }
+    await act(() => project.undo())
+    expect(project.layout).toEqual(restored)
+  })
   it('已单独编辑的片段同步全局图层结构，段内参数独立，撤销和重新载入保持绑定', async () => {
     await act(() => project.splitSegment(1, 3))
     const sid = project.layout.timeline.segments[0].id

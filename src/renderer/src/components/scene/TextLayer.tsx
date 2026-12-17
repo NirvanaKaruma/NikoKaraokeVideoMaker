@@ -1,3 +1,4 @@
+import { fitText, textWeight } from './fitText'
 import { stringToArray } from 'konva/lib/shapes/Text'
 import type Konva from 'konva'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
@@ -104,8 +105,16 @@ export function TextNode({
   const trRef = useRef<Konva.Transformer>(null)
   const px = normToPixel(cfg.rect, canvas)
   const { style } = cfg
+  const fit = useMemo(() => fitText(cfg), [cfg])
   // 4K 使用与预览相同的排版坐标，交由画布按原生分辨率光栅化字形。
   const textScale = Math.max(1, canvas.height / LOGICAL_HEIGHT)
+  const inset = style.autoFit
+    ? Math.max(
+        0,
+        (px.h - fit.size * canvas.height * (style.lineHeight ?? 1) * fit.text.split('\n').length) /
+          2
+      )
+    : 0
   useLayoutEffect(() => {
     const text = textRef.current
     if (!text || textScale === 1) return
@@ -113,16 +122,26 @@ export function TextNode({
     // 避免同一基线分别在 1080p 和 4K 取整后相差一个输出像素。
     const metrics = text.measureSize('M')
     const baseline =
-      px.y / textScale +
+      (px.y + inset) / textScale +
       (metrics.fontBoundingBoxAscent -
         metrics.fontBoundingBoxDescent +
         text.fontSize() * text.lineHeight()) /
         2
-    text.offsetY(baseline - Math.round(baseline))
+    text.offsetY(baseline - Math.round(baseline) - inset / textScale)
     return () => {
-      text.offsetY(0)
+      text.offsetY(-inset / textScale)
     }
-  }, [textScale, px.y, style.fontFamily, style.fontSize, style.bold])
+  }, [
+    textScale,
+    inset,
+    px.y,
+    style.fontFamily,
+    style.fontSize,
+    style.bold,
+    style.italic,
+    style.lineHeight,
+    fit.size
+  ])
 
   useEffect(() => {
     const tr = trRef.current
@@ -150,14 +169,14 @@ export function TextNode({
       if (!done) {
         if (en.type !== 'slide' && te.x() !== 0) te.x(0)
         if (en.type !== 'bounce' && te.y() !== 0) te.y(0)
-        if (en.type !== 'typewriter' && te.text() !== cfg.text) te.text(cfg.text)
+        if (en.type !== 'typewriter' && te.text() !== fit.text) te.text(fit.text)
         if (en.type === 'charFade' || en.type === 'shine') te.opacity(1)
       }
       if (done) {
         te.opacity(1)
         te.x(0)
         te.y(0)
-        if (te.text() !== cfg.text) te.text(cfg.text)
+        if (te.text() !== fit.text) te.text(fit.text)
         te.getLayer()?.batchDraw()
         return
       }
@@ -214,7 +233,7 @@ export function TextNode({
           break
         case 'typewriter':
           te.opacity(1)
-          te.text(cfg.text.slice(0, Math.max(1, Math.round(p * cfg.text.length))))
+          te.text(fit.text.slice(0, Math.max(1, Math.round(p * fit.text.length))))
           break
         case 'bounce':
           te.opacity(Math.min(1, p * 2))
@@ -228,7 +247,7 @@ export function TextNode({
     return () => {
       textFxSlotRef.current = null
     }
-  }, [textFxSlotRef, cfg.entry, cfg.text, style.color, px.w, px.h, textScale])
+  }, [textFxSlotRef, cfg.entry, fit.text, style.color, px.w, px.h, textScale])
 
   const commit = (node: Konva.Group): void => {
     onRectChange(
@@ -295,15 +314,18 @@ export function TextNode({
         <KonvaText
           ref={textRef}
           x={0}
+          offsetY={-inset / textScale}
           y={0}
           width={px.w / textScale}
           scaleX={textScale}
           scaleY={textScale}
-          text={cfg.text}
-          wrap="word"
+          text={fit.text}
+          wrap={style.autoFit ? 'char' : 'word'}
+          letterSpacing={(fit.spacing * fit.size * canvas.height) / textScale}
+          lineHeight={style.lineHeight ?? 1}
           fontFamily={textFontStack(style.fontFamily)}
-          fontSize={relToPixel(style.fontSize, canvas) / textScale}
-          fontStyle={style.bold ? 'bold' : 'normal'}
+          fontSize={relToPixel(fit.size, canvas) / textScale}
+          fontStyle={textWeight(style)}
           fill={style.color}
           stroke={style.strokeColor}
           strokeWidth={relToPixel(style.strokeWidth, canvas) / textScale}
